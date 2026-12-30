@@ -46,14 +46,14 @@ clusterIssuer:
 # Pin production image tags (CI pushes immutable tags — replace :latest).
 images:
   hapi:
-    repository: ghcr.io/freshehrteam/hapi-openfhir
-    tag: "0.5.0"
+    repository: ghcr.io/freshehr/hapi-openfhir
+    tag: "0.5.1"
   ipsMappings:
-    repository: ghcr.io/freshehrteam/fhirconnect-eps-mappings
-    tag: "0.5.0"
+    repository: ghcr.io/freshehr/fhirconnect-eps-mappings
+    tag: "0.5.1"
   hades:
-    repository: ghcr.io/freshehrteam/hades
-    tag: "0.5.0"
+    repository: ghcr.io/freshehr/hades
+    tag: "0.5.1"
 
 # Production HAPI sizing (matches patch-hapi-resources.yaml) + point HAPI at the
 # in-cluster openFHIR engine (local mode).

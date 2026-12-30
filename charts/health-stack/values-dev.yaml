@@ -25,15 +25,15 @@ ingress:
 # Locally-built images (see `make build`); `local` tag, pulled from the node.
 images:
   hapi:
-    repository: ghcr.io/freshehrteam/hapi-openfhir
+    repository: ghcr.io/freshehr/hapi-openfhir
     tag: local
     pullPolicy: IfNotPresent
   ipsMappings:
-    repository: ghcr.io/freshehrteam/fhirconnect-eps-mappings
+    repository: ghcr.io/freshehr/fhirconnect-eps-mappings
     tag: local
     pullPolicy: IfNotPresent
   hades:
-    repository: ghcr.io/freshehrteam/hades
+    repository: ghcr.io/freshehr/hades
     tag: local
     pullPolicy: IfNotPresent
 

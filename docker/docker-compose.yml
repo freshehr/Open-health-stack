@@ -46,7 +46,7 @@ services:
   hapi:
     build:
       context: ./hapi
-    image: ${HAPI_IMAGE:-ghcr.io/freshehrteam/hapi-openfhir:latest}
+    image: ${HAPI_IMAGE:-ghcr.io/freshehr/hapi-openfhir:latest}
     container_name: freshehr-hapi
     # No host port here: the direct-port dev bypass (8080:8080) lives in
     # docker-compose.override.yml. Authenticated access goes via nginx /fhir.
@@ -431,7 +431,7 @@ services:
   hades:
     build:
       context: ./hades
-    image: ${HADES_IMAGE:-ghcr.io/freshehrteam/hades:0.5.0}
+    image: ${HADES_IMAGE:-ghcr.io/freshehr/hades:0.5.1}
     container_name: freshehr-hades
     # No Postgres wiring on purpose: hades keeps its terminology in local *.db
     # files on the volume below (upstream hermes storage), not a SQL database.

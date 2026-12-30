@@ -5,7 +5,7 @@
 # no official Docker image — so this stack builds its own. The upstream content
 # version is pinned HERE (ARG HADES_VERSION + HADES_SHA256, bumped in lockstep;
 # fetch the release's .jar.sha256 asset for the checksum), while the pushed
-# image tag (ghcr.io/freshehrteam/hades:IMAGE_TAG) is the team's release tag —
+# image tag (ghcr.io/freshehr/hades:IMAGE_TAG) is the team's release tag —
 # same convention as hapi-openfhir.
 #
 # The image is deliberately DATA-FREE: terminology lives in *.db files on the

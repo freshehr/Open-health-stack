@@ -77,7 +77,7 @@ row openfhir      "openfhir-enterprise"          "openfhir/openfhir-enterprise"
 row oauth2-proxy  "oauth2-proxy/oauth2-proxy"    "quay.io/oauth2-proxy/oauth2-proxy"
 # hades is a team image shared by both layers (compose ${HADES_IMAGE:-...}
 # default vs chart images.hades) — the tags must agree like any shared pin.
-row hades         "freshehrteam/hades"           "ghcr.io/freshehrteam/hades"
+row hades         "freshehr/hades"               "ghcr.io/freshehr/hades"
 # These two only run with FEDERATION=1, so RUNNING is usually empty.
 row unio          "syntaric/unio"                "ghcr.io/syntaric/unio"
 row idem          "syntaric/idem"                "ghcr.io/syntaric/idem"
@@ -86,16 +86,16 @@ row nginx         "nginx"                        "nginx"
 
 # Components that exist in only one layer — informational, no match check:
 # - hapi: compose builds locally FROM the Dockerfile pin; the chart pulls the
-#   team's pushed ghcr.io/freshehrteam/hapi-openfhir image (push with an explicit
+#   team's pushed ghcr.io/freshehr/hapi-openfhir image (push with an explicit
 #   IMAGE_TAG=).
 hapi_base=$(tr -d '\r' < "$HAPI_DOCKERFILE" | sed -n 's/^ARG HAPI_BASE=hapiproject\/hapi:\(.*\)$/\1/p')
-hapi_run=""; [ "$STACK_UP" = 1 ] && hapi_run=$(running_tag "ghcr.io/freshehrteam/hapi-openfhir")
+hapi_run=""; [ "$STACK_UP" = 1 ] && hapi_run=$(running_tag "ghcr.io/freshehr/hapi-openfhir")
 printf "$FMT" "hapi (base)"  "${hapi_base:-?}" "(local build)"        "${hapi_run:--}" "info"
 # openFHIR interceptor: fetched at build time from the pinned GitHub release
 # asset (Dockerfile ARG INTERCEPTOR_VERSION), not a committed file or image tag.
 hapi_icpt=$(tr -d '\r' < "$HAPI_DOCKERFILE" | sed -n 's/^ARG INTERCEPTOR_VERSION=\(.*\)$/\1/p')
 printf "$FMT" "hapi (icpt)"  "${hapi_icpt:-?}" "(Dockerfile ARG)"     "-" "info"
-printf "$FMT" "hapi (chart)" "-"               "$(chart_tag ghcr.io/freshehrteam/hapi-openfhir)" "-" "info"
+printf "$FMT" "hapi (chart)" "-"               "$(chart_tag ghcr.io/freshehr/hapi-openfhir)" "-" "info"
 # hades upstream JAR pin — lives in the Dockerfile ARG, not in any image tag
 # (analogous to hapi (base)). The image-tag row above tracks the TEAM tag.
 hades_jar=$(tr -d '\r' < "$HADES_DOCKERFILE" | sed -n 's/^ARG HADES_VERSION=\(.*\)$/\1/p')

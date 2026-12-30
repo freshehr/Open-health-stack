@@ -67,7 +67,7 @@ Run `make versions` and save the table — it is the "before" half of the report
   update `ARG HADES_VERSION` **and** `ARG HADES_SHA256` in
   `docker/hades/Dockerfile` in lockstep — fetch the release's `.jar.sha256`
   asset for the checksum. The image tag in compose/chart is the TEAM tag
-  (`ghcr.io/freshehrteam/hades:IMAGE_TAG`), not the upstream version.
+  (`ghcr.io/freshehr/hades:IMAGE_TAG`), not the upstream version.
 - **Unio** (`FEDERATION=1` only): renamed or removed `unio.*` settings in
   `docker/unio/application.yml` and the chart's `unio-application.yml.tpl`?
   Changes to its Keycloak realm or to the registry import format?

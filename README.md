@@ -266,7 +266,7 @@ realm template — only the secrets differ):
 
 These are the stack's *infrastructure* clients. Applications deployed
 alongside (e.g. the companion
-[freshehr-nictiz-ui](https://github.com/freshehrteam/Nictiz-ui) EMR)
+[freshehr-nictiz-ui](https://github.com/freshehr/Nictiz-ui) EMR)
 register their own clients and users against the realm via the admin API at
 their own install time — this repo stays agnostic of them.
 
@@ -819,7 +819,7 @@ Two classes of image behave differently on `terraform apply`:
 - **Public-registry images** (ehrbase, openfhir, keycloak, oauth2-proxy,
   postgres) are pulled straight from Docker Hub / quay by tag. Bumping their
   tag in the chart is enough — `terraform apply` pulls the new version.
-- **Team images** (`ghcr.io/freshehrteam/{hapi-openfhir, fhirconnect-eps-mappings,
+- **Team images** (`ghcr.io/freshehr/{hapi-openfhir, fhirconnect-eps-mappings,
   hades}`) must be **built and pushed to GHCR first**, then referenced by an
   explicit tag. A `terraform apply` that points at a tag GHCR doesn't have yet
   leaves the pod unable to pull.
@@ -843,7 +843,7 @@ The chart pins the team images to a tag that **matches `Chart.yaml` version**
 
 ```bash
 # Preferred: push a git tag; CI (build-images.yml, type=semver) builds & pushes
-#   ghcr.io/freshehrteam/hapi-openfhir:0.4.0  (+ eps-mappings, hades)
+#   ghcr.io/freshehr/hapi-openfhir:0.4.0  (+ eps-mappings, hades)
 git tag v0.4.0 && git push origin v0.4.0
 
 # Or manually (needs `docker login ghcr.io` with a write:packages PAT):
@@ -868,9 +868,9 @@ of `values.yaml`** — the hetzner file's `images:` block **wins**. Bump the tag
 ```yaml
 # charts/health-stack/values-hetzner.yaml
 images:
-  hapi:        { repository: ghcr.io/freshehrteam/hapi-openfhir,            tag: "0.4.0" }
-  ipsMappings: { repository: ghcr.io/freshehrteam/fhirconnect-eps-mappings, tag: "0.4.0" }
-  hades:       { repository: ghcr.io/freshehrteam/hades,                    tag: "0.4.0" }
+  hapi:        { repository: ghcr.io/freshehr/hapi-openfhir,            tag: "0.4.0" }
+  ipsMappings: { repository: ghcr.io/freshehr/fhirconnect-eps-mappings, tag: "0.4.0" }
+  hades:       { repository: ghcr.io/freshehr/hades,                    tag: "0.4.0" }
 ```
 
 Editing only the base `values.yaml` is a **silent no-op on Hetzner** — the
@@ -943,7 +943,7 @@ Two kinds of claims appear in this README: **verified** = actually run and obser
   `/terminology/fhir` — cosmetic, terminology operations return inline
   results.
 - **Identity scope:** machine clients only at the stack level. Human login lives in
-  the companion [freshehr-nictiz-ui](https://github.com/freshehrteam/Nictiz-ui)
+  the companion [freshehr-nictiz-ui](https://github.com/freshehr/Nictiz-ui)
   EMR, which registers its own clients and a demo user against the realm at install
   time. No per-user RBAC beyond the `USER`/`ADMIN` realm roles and no audit trail yet.
 

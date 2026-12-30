@@ -1,14 +1,14 @@
-# M3 — build & push the custom container images to GHCR (ghcr.io/freshehrteam).
+# M3 — build & push the custom container images to GHCR (ghcr.io/freshehr).
 #
-#   * ghcr.io/freshehrteam/hapi-openfhir            = official HAPI + the openFHIR
+#   * ghcr.io/freshehr/hapi-openfhir            = official HAPI + the openFHIR
 #                                                     interceptor JAR (fetched from
 #                                                     the pinned GitHub release
 #                                                     asset by docker/hapi/Dockerfile)
-#   * ghcr.io/freshehrteam/fhirconnect-eps-mappings = data-only image: the EPS
+#   * ghcr.io/freshehr/fhirconnect-eps-mappings = data-only image: the EPS
 #                                                     FHIRConnect mappings + OPT,
 #                                                     copied into the openFHIR pod
 #                                                     by an initContainer
-#   * ghcr.io/freshehrteam/hades                    = FHIR terminology server
+#   * ghcr.io/freshehr/hades                    = FHIR terminology server
 #                                                     (upstream ships a plain JAR
 #                                                     only; fetched + checksummed
 #                                                     by docker/hades/Dockerfile)
@@ -20,7 +20,7 @@
 # No repo secrets needed: pushes authenticate with the workflow's own GITHUB_TOKEN
 # (each job requests `packages: write`). ONE-TIME step after the first push: GHCR
 # creates packages private, so flip both to Public
-# (github.com/orgs/freshehrteam/packages → package → Package settings → Danger
+# (github.com/orgs/freshehr/packages → package → Package settings → Danger
 # Zone → Change visibility). Until then every pull fails with "pull access denied"
 # even though the workflow is green.
 name: build-images
@@ -41,7 +41,7 @@ env:
   REGISTRY: ghcr.io
   # GHCR namespace (must be lowercase); matches the hardcoded pins in the chart,
   # compose, Makefile and scripts.
-  IMAGE_ORG: freshehrteam
+  IMAGE_ORG: freshehr
 
 jobs:
   hapi:

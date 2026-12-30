@@ -47,10 +47,10 @@ Compose and chart MUST declare the same tag for shared components;
 | nginx            | `docker/docker-compose.yml:456`    | `charts/health-stack/values.yaml:397`| the chart only uses it for Idem's https port; its edge is ingress-nginx |
 | hapi (upstream)  | `docker/hapi/Dockerfile:25` (`ARG HAPI_BASE`) | —                         | the real HAPI pin; compose builds locally |
 | hapi (interceptor) | `docker/hapi/Dockerfile:22` (`ARG INTERCEPTOR_VERSION`) | — | openFHIR interceptor; fetched at build from the GitHub release asset (`releases ≥ 2.0.0` ship the jar; older tags have none → build fails). No sha256 asset published upstream. |
-| hapi (pushed)    | —                                  | `charts/health-stack/values.yaml:96` + `values-hetzner.yaml:50` (prod override — the tag terraform actually deploys) | team image on `ghcr.io/freshehrteam` (CI `build-images.yml`); chart pins an explicit tag matching `Chart.yaml version` — produced by CI's `type=semver` on the `v<version>` git tag (or `make images-push IMAGE_TAG=<version>`). **`values-hetzner.yaml` overrides win for prod — bump the tag THERE too.** Publish the tag before `terraform apply`. |
-| eps-mappings     | —                                  | `charts/health-stack/values.yaml:104` + `values-hetzner.yaml:53` | team image on `ghcr.io/freshehrteam`; same explicit-tag rule as hapi (pushed) |
+| hapi (pushed)    | —                                  | `charts/health-stack/values.yaml:96` + `values-hetzner.yaml:50` (prod override — the tag terraform actually deploys) | team image on `ghcr.io/freshehr` (CI `build-images.yml`); chart pins an explicit tag matching `Chart.yaml version` — produced by CI's `type=semver` on the `v<version>` git tag (or `make images-push IMAGE_TAG=<version>`). **`values-hetzner.yaml` overrides win for prod — bump the tag THERE too.** Publish the tag before `terraform apply`. |
+| eps-mappings     | —                                  | `charts/health-stack/values.yaml:104` + `values-hetzner.yaml:53` | team image on `ghcr.io/freshehr`; same explicit-tag rule as hapi (pushed) |
 | hades (jar)      | `docker/hades/Dockerfile:21` (`ARG HADES_VERSION` + `HADES_SHA256`, bumped in lockstep) | — | the real upstream pin; fetch the release's `.jar.sha256` asset |
-| hades (pushed)   | `docker/docker-compose.yml:434`    | `charts/health-stack/values.yaml:111` + `values-hetzner.yaml:56` | team image `ghcr.io/freshehrteam/hades`; same explicit-tag rule as hapi (pushed) |
+| hades (pushed)   | `docker/docker-compose.yml:434`    | `charts/health-stack/values.yaml:111` + `values-hetzner.yaml:56` | team image `ghcr.io/freshehr/hades`; same explicit-tag rule as hapi (pushed) |
 
 ## Hard constraints (learned the hard way — do not "simplify" these away)
 

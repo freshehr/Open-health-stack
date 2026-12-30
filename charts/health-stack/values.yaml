@@ -89,26 +89,26 @@ clusterIssuer:
 images:
   # HAPI FHIR + the openFHIR interceptor JAR (built from docker/hapi/Dockerfile).
   hapi:
-    repository: ghcr.io/freshehrteam/hapi-openfhir
+    repository: ghcr.io/freshehr/hapi-openfhir
     # Explicit release tag (not `latest`): produced by CI's type=semver on the
     # matching `v0.4.0` git tag. Keep in step with Chart.yaml version and publish
     # the tag before `terraform apply`, else the pod pulls a nonexistent image.
-    tag: "0.5.0"
+    tag: "0.5.1"
     pullPolicy: IfNotPresent
   # Data-only image: the EPS FHIRConnect mappings + OPT, copied into the openFHIR
   # pod by an initContainer (built from docker/openfhir/bootstrap.Dockerfile).
   # The key keeps its historical `ipsMappings` name so existing overrides survive;
   # the repository it points at is the EPS bundle.
   ipsMappings:
-    repository: ghcr.io/freshehrteam/fhirconnect-eps-mappings
-    tag: "0.5.0"
+    repository: ghcr.io/freshehr/fhirconnect-eps-mappings
+    tag: "0.5.1"
     pullPolicy: IfNotPresent
   # hades FHIR terminology server (built from docker/hades/Dockerfile — the
   # upstream JAR version is pinned by that Dockerfile's ARG HADES_VERSION; this
   # tag is the team's release tag, same IMAGE_TAG= rule as the other images).
   hades:
-    repository: ghcr.io/freshehrteam/hades
-    tag: "0.5.0"
+    repository: ghcr.io/freshehr/hades
+    tag: "0.5.1"
     pullPolicy: IfNotPresent
 # Needed for the private Unio and Idem images, e.g. [{ name: ghcr-pull }].
 imagePullSecrets: []

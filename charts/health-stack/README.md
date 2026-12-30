@@ -400,7 +400,7 @@ own ~4Gi heap, which would blow the serving pod's 3Gi limit.
          restartPolicy: Never
          containers:
            - name: import
-             image: ghcr.io/freshehrteam/hades:<tag>   # match images.hades
+             image: ghcr.io/freshehr/hades:<tag>   # match images.hades
              command: ["java", "-Xmx4g", "-jar", "/app/hades.jar",
                        "import", "/data/snomed.db", "/data/import/snomed.zip"]
              resources:

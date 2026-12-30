@@ -12,7 +12,7 @@ ENV ?= hetzner
 TF_ENV := terraform/envs/hetzner
 
 # GHCR namespace + tag for the three custom images (see `make images`).
-IMAGE_ORG ?= ghcr.io/freshehrteam
+IMAGE_ORG ?= ghcr.io/freshehr
 IMAGE_TAG ?= latest
 
 # Extra args for `docker compose`.
