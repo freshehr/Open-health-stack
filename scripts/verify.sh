@@ -12,6 +12,9 @@
 # Prereqs: `make up` (+ `make template` + `make bootstrap` once per fresh CDR).
 # Usage:  scripts/verify.sh    (or: make verify)         Exit 0 = all green.
 #
+# FEDERATION=1 adds section 10: a patient with an EHR in both CDRs, found through
+# Idem, and one query through Unio that returns rows from both.
+#
 # Fixture provenance: scripts/fixtures/eps.example.bundle.json is copied from
 # ../freshehr-nictiz-ui/fixtures/eps.example.bundle.json with one change — a
 # Composition.subject referencing Patient/stack-verify-patient (the source
@@ -175,5 +178,117 @@ case "$dcode" in
   200|204) pass "cleanup: deleted Patient/$PATIENT_ID";;
   *)       fail "cleanup: DELETE Patient/$PATIENT_ID (HTTP $dcode)";;
 esac
+
+# ── 10. Federation (FEDERATION=1 only) ───────────────────────────────────────
+# One patient through the whole chain: HAPI creates an EHR in each CDR and reports
+# it to Idem, Unio finds them there. With new BSNs on every run, because Idem and
+# Unio remember the ones from earlier runs.
+if [ "${FEDERATION:-}" = 1 ]; then
+  echo
+  echo "Federation (Idem + Unio + ehrbase2):"
+  BSN_SYSTEM=http://fhir.nl/fhir/NamingSystem/bsn
+  run=$(printf '%08d' $(( $(date +%s) % 100000000 )))
+  BSN=9$run; NEW_BSN=8$run
+
+  # The token Unio itself asks Idem with.
+  UNIO_TOKEN=$(KC_API_CLIENT_ID=unio KC_API_CLIENT_SECRET="${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
+    KC_TOKEN_SCOPES=ITI-83 fetch_token)
+  [ -n "$UNIO_TOKEN" ] || fail "no token for the client unio — realm from before Idem? make destroy, or see the README"
+  # Idem has no route from the host. This takes the one Unio uses, certificate check included.
+  idem() {
+    docker exec freshehr-nginx curl -sS --cacert /etc/nginx/certs/internal.crt "$@"
+  }
+  # idem_lookup <bsn> <ehr-id system> → the answer, HTTP code on the last line
+  idem_lookup() {
+    idem -G -w '\n%{http_code}' -H "Authorization: Bearer $UNIO_TOKEN" 'https://nginx:8443/fhir/Patient/$ihe-pix' \
+      --data-urlencode "sourceIdentifier=$BSN_SYSTEM|$1" --data-urlencode "targetSystem=$2"
+  }
+  # unio_query <bsn> → the answer, HTTP code on the last line
+  unio_query() {
+    curl -sk -w '\n%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' -H 'Accept: application/json' \
+      -d "{\"q\":\"SELECT c/uid/value AS uid FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '$1'\"}" \
+      "$EDGE/v1/query/aql"
+  }
+
+  # 10a. Creating a Patient creates an EHR in each CDR, and Idem knows them.
+  # POST, so HAPI assigns a new id: the interceptor only creates EHRs when a
+  # Patient is created, and re-PUTting a deleted id counts as an update.
+  patient=$(curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'X-OpenEhrCdr: local,ehrbase2' \
+    -H 'Content-Type: application/fhir+json' \
+    -d "{\"resourceType\":\"Patient\",\"identifier\":[{\"system\":\"$BSN_SYSTEM\",\"value\":\"$BSN\"}],\"name\":[{\"family\":\"StackVerifyFederation\"}]}" \
+    "$EDGE/fhir/Patient" | tr -d ' \n')
+  FED_PATIENT_ID=$(printf '%s' "$patient" | sed -n 's/^{"resourceType":"Patient","id":"\([^"]*\)".*/\1/p')
+  # <cdr id> → the ehr_id HAPI stored for it on the Patient.
+  ehr_id_for() {
+    printf '%s' "$patient" | sed -n "s/.*ehr-id\",\"value\":\"\([^\"]*\)\",\"assigner\":{\"display\":\"$1\"}.*/\1/p"
+  }
+  ehr1=$(ehr_id_for local); ehr2=$(ehr_id_for ehrbase2)
+  if [ -n "$ehr1" ] && [ -n "$ehr2" ] && [ "$ehr1" != "$ehr2" ]; then
+    pass "HAPI Patient create → an EHR in each CDR"
+  else
+    fail "HAPI Patient create → ehr_ids local='$ehr1' ehrbase2='$ehr2' (want two different ones): $(printf '%s' "$patient" | head -c 300)"
+  fi
+  for pair in "ehrbase ${ehr1:-none}" "ehrbase2 ${ehr2:-none}"; do
+    set -- $pair
+    assert_contains "Idem knows the EHR in $1" "\"$2\"" "$(idem_lookup "$BSN" "http://$1:8080/$1/rest/openehr/ehr-id")" \
+      "does HAPI run in pixm mode? make up FEDERATION=1"
+  done
+
+  # 10b. Data stored in both CDRs comes back from one Unio query.
+  uids=""
+  for pair in "local /ehrbase/" "ehrbase2 /ehrbase2/"; do
+    set -- $pair
+    loc=$(sed "s/$PATIENT_ID/$FED_PATIENT_ID/" "$BUNDLE_FIXTURE" | curl -sk -o /dev/null -D - -X POST \
+      -H "Authorization: Bearer $TOKEN" -H "X-OpenEhrCdr: $1" -H 'Content-Type: application/fhir+json' \
+      --data-binary @- "$EDGE/fhir" | sed -n 's/^[Ll]ocation:[[:space:]]*//p' | tr -d '\r')
+    case "$loc" in
+      *"$2"*/composition/*) pass "EPS bundle with X-OpenEhrCdr: $1 → stored in $1"; uids="$uids $1=${loc##*/}";;
+      *) fail "EPS bundle with X-OpenEhrCdr: $1 → Location '${loc:-none}' (want one under $2)";;
+    esac
+  done
+  # assert_rows <description> <Unio answer> — both compositions, from their CDRs
+  assert_rows() {
+    local uid
+    assert_eq "$1: HTTP" 200 "$(printf '%s' "$2" | tail -n1)" "$(printf '%s' "$2" | head -c 300)"
+    assert_contains "$1: every CDR answered" '"complete":true' "$2" "run: make unio-registry"
+    # HAPI gives the uid without ::<system>::<version>, Unio with it
+    for uid in $uids; do
+      assert_contains "$1: composition from ${uid%%=*}" "\"${uid#*=}(::|\")" "$2"
+    done
+  }
+  assert_rows "Unio query by BSN" "$(unio_query "$BSN")"
+  assert_contains "Unio: an unknown patient is reported as not-resolved, with no rows" \
+    '"rows":\[\].*"not-resolved"' "$(unio_query "7$run")"
+
+  # 10c. A corrected BSN replaces the old one everywhere.
+  ucode=$(printf '%s' "$patient" | sed "s/\"$BSN\"/\"$NEW_BSN\"/" | curl -sk -o /dev/null -w '%{http_code}' -X PUT \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/fhir+json' --data-binary @- \
+    "$EDGE/fhir/Patient/$FED_PATIENT_ID")
+  assert_eq "HAPI Patient update with a corrected BSN" 200 "$ucode" "interceptor older than 2.1.0?"
+  assert_rows "Unio query by the corrected BSN" "$(unio_query "$NEW_BSN")"
+  assert_eq "Idem no longer knows the old BSN" 404 \
+    "$(idem_lookup "$BSN" http://ehrbase:8080/ehrbase/rest/openehr/ehr-id | tail -n1)"
+  # 10d. Who may do what in Idem.
+  code_for() { idem -o /dev/null -w '%{http_code}' "$@"; }
+  assert_eq "Idem without a token" 401 "$(code_for 'https://nginx:8443/fhir/Patient/$ihe-pix')"
+  assert_eq "Idem: Unio may not report an EHR" 403 "$(code_for -X PUT -H "Authorization: Bearer $UNIO_TOKEN" \
+    -H 'Content-Type: application/fhir+json' -d '{"resourceType":"Patient"}' \
+    "https://nginx:8443/fhir/Patient?identifier=http://ehrbase:8080/ehrbase/rest/openehr/ehr-id%7Cverify")"
+  assert_eq "Idem: a token without its scopes" 403 "$(code_for -G -H "Authorization: Bearer $TOKEN" \
+    'https://nginx:8443/fhir/Patient/$ihe-pix' --data-urlencode "sourceIdentifier=$BSN_SYSTEM|$NEW_BSN")"
+  assert_eq "Idem has no published port" "" "$(docker port freshehr-idem)$(docker port freshehr-nginx 8443 2>/dev/null)"
+
+  # 10e. Last, because Unio remembers the lookup of the old BSN for binding-ttl (1m).
+  deadline=$(( $(date +%s) + 75 ))
+  while old=$(unio_query "$BSN"); ! printf '%s' "$old" | grep -q '"rows":\[\]' && [ "$(date +%s)" -lt "$deadline" ]; do
+    sleep 3
+  done
+  assert_contains "Unio: the old BSN no longer finds the patient" '"rows":\[\].*"not-resolved"' "$old"
+
+  dcode=$(curl -sk -o /dev/null -w '%{http_code}' -X DELETE \
+    -H "Authorization: Bearer $TOKEN" "$EDGE/fhir/Patient/$FED_PATIENT_ID")
+  assert_eq "cleanup: deleted Patient/$FED_PATIENT_ID" 200 "$dcode"
+fi
 
 finish

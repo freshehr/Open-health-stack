@@ -15,7 +15,11 @@ root `Makefile` (run `make help`):
 
 Services: HAPI FHIR (+ openFHIR interceptor), EHRbase, openFHIR engine, hades
 (FHIR terminology server, `/terminology` at the edge), Keycloak, oauth2-proxy,
-one shared Postgres, nginx.
+one shared Postgres, nginx. With `FEDERATION=1` also **Unio** (openEHR federation
+gateway + console, private image), **Idem** (PIX manager: which EHR a patient has in
+each CDR, private image) and **ehrbase2** (a second CDR, standing in for
+Better's). Off by default: the default stack must work without a GHCR
+login. On in `values-hetzner.yaml`.
 
 ## Gitignored prerequisites (needed before anything builds/runs)
 
@@ -33,18 +37,20 @@ Compose and chart MUST declare the same tag for shared components;
 
 | Component        | Compose                            | Chart                                | Notes |
 |------------------|------------------------------------|--------------------------------------|-------|
-| ehrbase          | `docker/docker-compose.yml:76`     | `charts/health-stack/values.yaml:207`| version-coupled env, see below |
-| keycloak         | `docker/docker-compose.yml:130`    | `charts/health-stack/values.yaml:328`| |
-| oauth2-proxy     | `docker/docker-compose.yml:208`    | `charts/health-stack/values.yaml:358`| |
-| postgres         | `docker/docker-compose.yml:239`    | `charts/health-stack/values.yaml:372`| must stay the ehrbase vendor image |
-| openfhir         | `docker/docker-compose.yml:276`    | `charts/health-stack/values.yaml:257`| must stay `openfhir-enterprise` |
-| nginx            | `docker/docker-compose.yml:342`    | — (k8s uses ingress-nginx)           | |
+| ehrbase          | `docker/docker-compose.yml:87`     | `charts/health-stack/values.yaml:232`| version-coupled env, see below. `ehrbase2` uses the same pin in both layers |
+| keycloak         | `docker/docker-compose.yml:239`    | `charts/health-stack/values.yaml:493`| |
+| oauth2-proxy     | `docker/docker-compose.yml:320`    | `charts/health-stack/values.yaml:523`| |
+| postgres         | `docker/docker-compose.yml:351`    | `charts/health-stack/values.yaml:537`| must stay the ehrbase vendor image |
+| openfhir         | `docker/docker-compose.yml:390`    | `charts/health-stack/values.yaml:422`| must stay `openfhir-enterprise` |
+| unio             | `docker/docker-compose.yml:214`    | `charts/health-stack/values.yaml:289`| private image; only runs with `FEDERATION=1` / `unio.enabled` |
+| idem             | `docker/docker-compose.yml:187`    | `charts/health-stack/values.yaml:391`| private image; only runs with `FEDERATION=1` / `idem.enabled` |
+| nginx            | `docker/docker-compose.yml:456`    | `charts/health-stack/values.yaml:397`| the chart only uses it for Idem's https port; its edge is ingress-nginx |
 | hapi (upstream)  | `docker/hapi/Dockerfile:25` (`ARG HAPI_BASE`) | —                         | the real HAPI pin; compose builds locally |
 | hapi (interceptor) | `docker/hapi/Dockerfile:22` (`ARG INTERCEPTOR_VERSION`) | — | openFHIR interceptor; fetched at build from the GitHub release asset (`releases ≥ 2.0.0` ship the jar; older tags have none → build fails). No sha256 asset published upstream. |
-| hapi (pushed)    | —                                  | `charts/health-stack/values.yaml:92` + `values-hetzner.yaml:49` (prod override — the tag terraform actually deploys) | team image on `ghcr.io/freshehrteam` (CI `build-images.yml`); chart pins an explicit tag matching `Chart.yaml version` — produced by CI's `type=semver` on the `v<version>` git tag (or `make images-push IMAGE_TAG=<version>`). **`values-hetzner.yaml` overrides win for prod — bump the tag THERE too.** Publish the tag before `terraform apply`. |
-| eps-mappings     | —                                  | `charts/health-stack/values.yaml:103` + `values-hetzner.yaml:52` | team image on `ghcr.io/freshehrteam`; same explicit-tag rule as hapi (pushed) |
+| hapi (pushed)    | —                                  | `charts/health-stack/values.yaml:96` + `values-hetzner.yaml:50` (prod override — the tag terraform actually deploys) | team image on `ghcr.io/freshehrteam` (CI `build-images.yml`); chart pins an explicit tag matching `Chart.yaml version` — produced by CI's `type=semver` on the `v<version>` git tag (or `make images-push IMAGE_TAG=<version>`). **`values-hetzner.yaml` overrides win for prod — bump the tag THERE too.** Publish the tag before `terraform apply`. |
+| eps-mappings     | —                                  | `charts/health-stack/values.yaml:104` + `values-hetzner.yaml:53` | team image on `ghcr.io/freshehrteam`; same explicit-tag rule as hapi (pushed) |
 | hades (jar)      | `docker/hades/Dockerfile:21` (`ARG HADES_VERSION` + `HADES_SHA256`, bumped in lockstep) | — | the real upstream pin; fetch the release's `.jar.sha256` asset |
-| hades (pushed)   | `docker/docker-compose.yml:320`    | `charts/health-stack/values.yaml:110` + `values-hetzner.yaml:55` | team image `ghcr.io/freshehrteam/hades`; same explicit-tag rule as hapi (pushed) |
+| hades (pushed)   | `docker/docker-compose.yml:434`    | `charts/health-stack/values.yaml:111` + `values-hetzner.yaml:56` | team image `ghcr.io/freshehrteam/hades`; same explicit-tag rule as hapi (pushed) |
 
 ## Hard constraints (learned the hard way — do not "simplify" these away)
 
@@ -55,9 +61,32 @@ Compose and chart MUST declare the same tag for shared components;
 - **`SPRING_CONFIG_ADDITIONAL_LOCATION: file:/app/application.yaml`** on the
   openfhir service is load-bearing: the Docker Hub image sets no WORKDIR, so
   the mounted config is silently ignored without it (symptom is a bean error,
-  not a config error). See the comment at `docker/docker-compose.yml:277`.
+  not a config error). See the comment at `docker/docker-compose.yml:407`.
 - **Postgres must stay `ehrbase/ehrbase-v2-postgres`** — EHRbase needs the
   extensions/roles that vendor image pre-provisions.
+- **Our init SQL is mounted with a `zz-` prefix** because scripts run in
+  alphabetical order and the vendor's is `createdb.sql`; the `ehrbase2` block
+  uses the roles it creates. `keycloak` must stay the last database created: the
+  healthcheck waits for it. Init scripts only run on an empty volume.
+- **The `ehrbase2` SQL repeats the vendor's `createdb.sql`** — compare them when
+  the Postgres tag changes. It exists twice, as do the configs of Unio and Idem and Unio's realm:
+  `docker/` and `charts/health-stack/config/`, synced by hand.
+- **Unio's `operator-issuer-uri` must never be empty**: Unio then serves `/admin`
+  without authentication.
+- **With federation, a CDR's ehr-id system must be the same in three places**:
+  `<baseUrl>/openehr/ehr-id` of HAPI's `cdrs.yml`, a domain in Idem's config, and
+  `<baseUrl>/ehr-id` of Unio's registry (its `baseUrl` ends in `/openehr`). If they
+  differ, HAPI gets errors from Idem or Unio reports `not-resolved`. A new CDR needs
+  all three.
+- **HAPI needs interceptor ≥ 2.1.0 for `pixm`.** An older one ignores the setting
+  without a message: HAPI works, but Unio finds nobody. `INTERCEPTOR_PIX_MODE` comes
+  from the Makefile, so a plain `docker compose up` always means `local`.
+- **Idem accepts reports for a CDR from one client only** (`source-client-id`), here
+  `hapi-svc`. Any other client gets a 403.
+- **Unio calls Idem over https only**, and never sends its client secret over http.
+  That is what nginx's unpublished port 8443 is for (`docker/nginx/internal.conf`, only
+  loaded with `FEDERATION=1`; chart: the nginx container in the Idem pod). The registry import can't contain secrets, so `make unio-registry`
+  stores the one for Idem in a second call.
 - **EHRbase `MANAGEMENT_ENDPOINT_HEALTH_*` is version-coupled to the image tag
   and must match in BOTH layers**: ≥2.35 needs `…HEALTH_ACCESS: READ_ONLY`,
   ≤2.28 needs `…HEALTH_ENABLED: "true"`; Spring treats the pair as mutually
@@ -99,6 +128,9 @@ Fix: `make destroy`, clean start.
 make destroy && make build && make up && make wait && make template && make bootstrap && make verify
 ```
 
+With federation: pass `FEDERATION=1` to `up`, `wait`, `template`, `smoke`,
+`verify` and `versions`, and run `make unio-registry` before `make verify`.
+
 ## Test commands
 
 | Command | What it proves |
@@ -106,6 +138,7 @@ make destroy && make build && make up && make wait && make template && make boot
 | `make wait` | every service answers (incl. HAPI, which has no compose healthcheck, and hades via `/terminology`) |
 | `make smoke` | auth matrix: 401 bare / 200 Bearer (incl. `/terminology/fhir/metadata`), health + discovery public |
 | `make verify` | data plane: templates, tenant-visible mappings, EPS ingest → 201, AQL row, tofhir with real clinical resources, hades `$lookup` content, read-back |
+| `make verify FEDERATION=1` | also: an EHR in each CDR through HAPI, EPS stored per CDR, one Unio query returning rows from both, a corrected BSN, and who may use Idem |
 | `make versions` | declared pins (compose/Dockerfile/chart) vs running; fails on compose↔chart drift |
 | `make helm-lint` / `make helm-render ENV=dev` | chart sanity (`ENV=hetzner` render needs out-of-band secrets) |
 | UI: `cd ../freshehr-nictiz-ui/app && npm run stack:verify` | unit tests + register + seed + full Playwright e2e against the running stack |

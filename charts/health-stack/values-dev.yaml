@@ -43,6 +43,16 @@ hapi:
     type: NodePort
     nodePort: 30080
 
+# Unio's demo tools (only with unio.enabled=true). FOR DEMOS WITH FICTIONAL PATIENTS:
+# captured payloads hold unmasked patient data, and a simulated failure changes every
+# client's answers. Set all four to false before real patient data comes in.
+unio:
+  diagnostics:
+    payload-capture: true
+    query-tools: true
+    fault-simulation: true
+    viewer-access: true
+
 # Dev convenience: render the example Secrets so pods start without extra steps.
 # This includes the keycloak/oauth2-proxy dev secrets (fixed values mirroring the
 # compose stack). NOTE: EHRbase runs in OAUTH mode and fetches OIDC discovery

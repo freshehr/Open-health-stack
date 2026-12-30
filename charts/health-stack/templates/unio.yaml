@@ -1,0 +1,107 @@
+{{- if .Values.unio.enabled }}
+{{- /*
+unio: openEHR federation gateway (/v1) and its operator console (/ui, /admin). The
+image is private, so imagePullSecrets must be set. Needs Keycloak: the console's
+operators live in the unio-operators realm (see keycloak.yaml), and Unio serves
+/admin without any authentication when it has no operator issuer.
+*/ -}}
+{{- if not .Values.keycloak.enabled }}{{ fail "unio.enabled needs keycloak.enabled" }}{{ end }}
+{{- if not .Values.idem.enabled }}{{ fail "unio.enabled needs idem.enabled: Unio finds patients through Idem" }}{{ end }}
+{{- $config := .Files.Get "config/unio-application.yml.tpl"
+     | replace "__DOMAIN__" .Values.ingress.host
+     | replace "__REALM__" .Values.keycloak.realm
+     | replace "__UNIO_DIAGNOSTICS__" (toJson .Values.unio.diagnostics) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: unio-config
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "unio") | nindent 4 }}
+data:
+  application.yml: |-
+{{ $config | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unio
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "unio") | nindent 4 }}
+spec:
+  replicas: {{ .Values.unio.replicas }}
+  selector:
+    matchLabels:
+      {{- include "health-stack.selectorLabels" (dict "name" "unio") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "health-stack.componentLabels" (dict "ctx" . "name" "unio") | nindent 8 }}
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+    spec:
+      {{- include "health-stack.scheduling" . | nindent 6 }}
+      initContainers:
+        {{- include "health-stack.waitForPostgres" (dict "ctx" . "host" "postgres" "user" "UNIO_DB_USER" "userFromEnv" true "secretName" .Values.secretNames.unio) | nindent 8 }}
+      containers:
+        - name: unio
+          image: {{ include "health-stack.image" (dict "image" .Values.unio.image) | quote }}
+          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" .Values.unio.image) }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SPRING_CONFIG_ADDITIONAL_LOCATION
+              value: file:/config/application.yml
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretNames.unio }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: trust
+              mountPath: /trust
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.unio.readiness.path }}
+              port: 8080
+            initialDelaySeconds: {{ .Values.unio.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.unio.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.unio.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.unio.liveness.path }}
+              port: 8080
+            initialDelaySeconds: {{ .Values.unio.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.unio.liveness.periodSeconds }}
+          {{- with .Values.unio.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: unio-config
+        # Written by cert-manager (see idem.yaml); the pod waits until it exists.
+        - name: trust
+          secret:
+            secretName: idem-tls
+            items:
+              - { key: truststore.p12, path: truststore.p12 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unio
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "unio") | nindent 4 }}
+spec:
+  type: {{ .Values.unio.service.type }}
+  selector:
+    {{- include "health-stack.selectorLabels" (dict "name" "unio") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.unio.service.port }}
+      targetPort: 8080
+{{- end }}

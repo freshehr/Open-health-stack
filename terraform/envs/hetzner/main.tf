@@ -110,12 +110,46 @@ resource "random_password" "kc_hapi_svc" {
   length  = 32
   special = false
 }
+# Unio's lookups in Idem. In the realm even while unio.enabled=false.
+resource "random_password" "kc_unio" {
+  length  = 32
+  special = false
+}
 resource "random_password" "oauth2_proxy_client" {
   length  = 32
   special = false
 }
 # MUST be exactly 16, 24 or 32 bytes — oauth2-proxy rejects other lengths.
 resource "random_password" "oauth2_proxy_cookie" {
+  length  = 32
+  special = false
+}
+
+# ── Unio (federation gateway) credentials ────────────────────────────────────
+# Generated even while unio.enabled=false in the chart values, so switching it on
+# needs no Terraform change.
+resource "random_password" "unio_db" {
+  length  = 32
+  special = false
+}
+resource "random_password" "unio_registry_key" {
+  length  = 32
+  special = false
+}
+resource "random_password" "unio_ref_hash" {
+  length  = 32
+  special = false
+}
+resource "random_password" "unio_admin" {
+  length  = 32
+  special = false
+}
+resource "random_password" "unio_registry_client" {
+  length  = 32
+  special = false
+}
+# Idem (PIX manager), likewise generated while idem.enabled=false.
+resource "random_password" "idem_db" {
   length  = 32
   special = false
 }
@@ -141,8 +175,16 @@ module "apps" {
   keycloak_db_password       = random_password.keycloak_db.result
   kc_api_client_secret       = random_password.kc_api_client.result
   kc_hapi_svc_secret         = random_password.kc_hapi_svc.result
+  kc_unio_client_secret      = random_password.kc_unio.result
   oauth2_proxy_client_secret = random_password.oauth2_proxy_client.result
   oauth2_proxy_cookie_secret = random_password.oauth2_proxy_cookie.result
+
+  unio_db_password            = random_password.unio_db.result
+  unio_registry_secret_key    = random_password.unio_registry_key.result
+  unio_ref_hash_secret        = random_password.unio_ref_hash.result
+  unio_admin_password         = random_password.unio_admin.result
+  unio_registry_client_secret = random_password.unio_registry_client.result
+  idem_db_password            = random_password.idem_db.result
 
   http_node_port       = 30080
   https_node_port      = 30443

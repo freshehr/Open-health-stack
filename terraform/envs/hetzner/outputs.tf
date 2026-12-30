@@ -51,19 +51,27 @@ output "credentials" {
   description = "All generated service credentials."
   sensitive   = true
   value = {
-    postgres_superuser         = random_password.pg_superuser.result
-    ehrbase_db                 = random_password.ehrbase_db.result
-    ehrbase_db_admin           = random_password.ehrbase_db_admin.result
-    hapi_db                    = random_password.hapi_db.result
-    openfhir_db                = random_password.openfhir_db.result
-    keycloak_db                = random_password.keycloak_db.result
-    keycloak_admin_user        = "admin"
-    keycloak_admin_password    = random_password.keycloak_admin.result
-    kc_api_client_id           = "api-client"
-    kc_api_client_secret       = random_password.kc_api_client.result
-    kc_hapi_svc_secret         = random_password.kc_hapi_svc.result
-    oauth2_proxy_client_secret = random_password.oauth2_proxy_client.result
-    oauth2_proxy_cookie_secret = random_password.oauth2_proxy_cookie.result
+    postgres_superuser          = random_password.pg_superuser.result
+    ehrbase_db                  = random_password.ehrbase_db.result
+    ehrbase_db_admin            = random_password.ehrbase_db_admin.result
+    hapi_db                     = random_password.hapi_db.result
+    openfhir_db                 = random_password.openfhir_db.result
+    keycloak_db                 = random_password.keycloak_db.result
+    keycloak_admin_user         = "admin"
+    keycloak_admin_password     = random_password.keycloak_admin.result
+    kc_api_client_id            = "api-client"
+    kc_api_client_secret        = random_password.kc_api_client.result
+    kc_hapi_svc_secret          = random_password.kc_hapi_svc.result
+    kc_unio_client_secret       = random_password.kc_unio.result
+    oauth2_proxy_client_secret  = random_password.oauth2_proxy_client.result
+    oauth2_proxy_cookie_secret  = random_password.oauth2_proxy_cookie.result
+    unio_db                     = random_password.unio_db.result
+    unio_registry_secret_key    = random_password.unio_registry_key.result
+    unio_ref_hash_secret        = random_password.unio_ref_hash.result
+    unio_admin_user             = "admin@unio"
+    unio_admin_password         = random_password.unio_admin.result
+    unio_registry_client_secret = random_password.unio_registry_client.result
+    idem_db                     = random_password.idem_db.result
   }
 }
 

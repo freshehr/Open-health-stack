@@ -1,0 +1,90 @@
+{{- if .Values.ehrbase2.enabled }}
+{{- /*
+A second EHRbase, so that Unio has something to federate with. Image,
+env, resources, probes and credentials are those of `ehrbase`; only the database,
+context path and system_id differ.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ehrbase2
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "ehrbase2") | nindent 4 }}
+spec:
+  replicas: {{ .Values.ehrbase.replicas }}
+  selector:
+    matchLabels:
+      {{- include "health-stack.selectorLabels" (dict "name" "ehrbase2") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "health-stack.componentLabels" (dict "ctx" . "name" "ehrbase2") | nindent 8 }}
+    spec:
+      {{- include "health-stack.scheduling" . | nindent 6 }}
+      initContainers:
+        {{- include "health-stack.waitForPostgres" (dict "ctx" . "host" "postgres" "user" "DB_USER_ADMIN" "userFromEnv" true "secretName" .Values.secretNames.ehrbase) | nindent 8 }}
+      containers:
+        - name: ehrbase2
+          image: {{ include "health-stack.image" (dict "image" .Values.ehrbase.image) | quote }}
+          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" .Values.ehrbase.image) }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            {{- range $k, $v := omit .Values.ehrbase.env "DB_URL" }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/ehrbase2
+            - name: SERVER_SERVLET_CONTEXTPATH
+              value: /ehrbase2
+            # The openEHR system_id. Wins over the one in the shared ehrbase Secret,
+            # and must differ from it.
+            - name: SERVER_NODENAME
+              value: {{ .Values.ehrbase2.nodeName | default (printf "ehrbase2.%s" .Values.ingress.host) | quote }}
+            # EHRbase may open up to 50 connections; the shared Postgres allows 100.
+            - name: SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE
+              value: "10"
+            - name: SPRING_DATASOURCE_HIKARI_MINIMUMIDLE
+              value: "2"
+            {{- if and .Values.keycloak.enabled (not (hasKey .Values.ehrbase.env "SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI")) }}
+            - name: SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI
+              value: {{ include "health-stack.oidcIssuer" . | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretNames.ehrbase }}
+          readinessProbe:
+            httpGet:
+              path: /ehrbase2/management/health
+              port: 8080
+            initialDelaySeconds: {{ .Values.ehrbase.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.ehrbase.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.ehrbase.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /ehrbase2/management/health
+              port: 8080
+            initialDelaySeconds: {{ .Values.ehrbase.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.ehrbase.liveness.periodSeconds }}
+          {{- with .Values.ehrbase.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ehrbase2
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "ehrbase2") | nindent 4 }}
+spec:
+  type: {{ .Values.ehrbase.service.type }}
+  selector:
+    {{- include "health-stack.selectorLabels" (dict "name" "ehrbase2") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.ehrbase.service.port }}
+      targetPort: 8080
+{{- end }}

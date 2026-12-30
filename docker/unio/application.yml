@@ -1,0 +1,131 @@
+# Unio federation gateway: settings for this compose stack (FEDERATION=1).
+# Merged over the defaults in the image via SPRING_CONFIG_ADDITIONAL_LOCATION.
+#
+# The CDRs are NOT listed here: Unio keeps its registry in its database, loaded
+# from registry.json with `make unio-registry`.
+
+spring:
+  datasource:
+    url: jdbc:postgresql://postgres:5432/unio
+    username: ${UNIO_DB_USER}
+    password: ${UNIO_DB_PASS}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # /v1: the same tokens as /fhir and /ehrbase (`make token`).
+          issuer-uri: ${OIDC_ISSUER_URI}
+
+unio:
+  federation:
+    id: freshehr
+    name: freshEHR federation
+    organisation: freshEHR
+  security:
+    inbound-mode: jwt
+    # The caller's own token goes on to each CDR; both accept the freshehr realm.
+    default-outbound-profile: passthrough
+    # /admin and the console. NEVER leave the issuer empty: Unio then serves
+    # /admin without any authentication. The issuer is the address the browser
+    # uses (the realm's frontendUrl); the signing keys come over the internal
+    # network, where https://localhost is not reachable.
+    operator-issuer-uri: https://localhost/auth/realms/unio-operators
+    operator-jwk-set-uri: http://keycloak:8080/auth/realms/unio-operators/protocol/openid-connect/certs
+    registry-secret-key: ${UNIO_REGISTRY_SECRET_KEY}
+  identity:
+    # Which EHR a patient has in each CDR comes from the PIX manager (Idem) of the
+    # community in registry.json.
+    mode: pixm
+    # The identifiers that may be sent to every community.
+    shared-domains:
+      - http://fhir.nl/fhir/NamingSystem/bsn
+    # The system of a patient identifier that a query gives without one.
+    default-namespace: http://fhir.nl/fhir/NamingSystem/bsn
+    # How long a patient's EHRs are remembered, and so how long a corrected BSN
+    # still finds the patient by the old one. The default is 5m; short here, so
+    # that corrections show up quickly in a demo.
+    binding-ttl: 1m
+    ref-hash-secret: ${UNIO_REF_HASH_SECRET}
+    # Idem and Keycloak are called over https (nginx's internal port). `make certs`
+    # makes this trust store, with only that certificate in it.
+    tls:
+      trust-store: /config/trust.p12
+      trust-store-password: changeit
+  # Tools for setting up and demonstrating, for fictional patients only.
+  diagnostics:
+    # The console shows every /v1 request and answer, and those to and from the
+    # CDRs. This stores patient data unmasked, for 24h. Starting Unio with it off
+    # deletes everything stored.
+    payload-capture: true
+    # The playground: run and explain queries, and look a patient up. The CDRs need
+    # the caller's own token, so paste one in (`make token`).
+    query-tools: true
+    # Lets an admin make a CDR look slow or broken for a while. It changes the
+    # answers every client gets.
+    fault-simulation: true
+    # viewer@unio may use the first two as well.
+    viewer-access: true
+    # What the playground offers to start from. The patient is the one that the
+    # README creates; the clinical queries fit the EPS template.
+    example-queries:
+      - title: Problems
+        q: >-
+          SELECT d/data[at0001]/items[at0002]/value/value AS problem,
+          d/data[at0001]/items[at0077]/value/value AS onset
+          FROM EHR e CONTAINS COMPOSITION c
+          CONTAINS EVALUATION d[openEHR-EHR-EVALUATION.problem_diagnosis.v1]
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Allergies
+        q: >-
+          SELECT a/data[at0001]/items[at0002]/value/value AS substance,
+          a/data[at0001]/items[at0101]/value/value AS criticality
+          FROM EHR e CONTAINS COMPOSITION c
+          CONTAINS EVALUATION a[openEHR-EHR-EVALUATION.adverse_reaction_risk.v2]
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Procedures
+        q: >-
+          SELECT p/description[at0001]/items[at0002]/value/value AS procedure
+          FROM EHR e CONTAINS COMPOSITION c
+          CONTAINS ACTION p[openEHR-EHR-ACTION.procedure.v1]
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Latest documents
+        q: >-
+          SELECT c/uid/value AS composition_id, c/name/value AS document,
+          c/context/start_time/value AS recorded
+          FROM EHR e CONTAINS COMPOSITION c
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+          ORDER BY c/context/start_time/value DESC LIMIT 20
+        parameters:
+          patient: "999990020"
+      - title: Which CDR each document is from
+        q: >-
+          SELECT p/id AS endpoint_id, p/organisation AS organisation, c/uid/value AS composition_id
+          FROM ENDPOINT p [ "ehrbase", "ehrbase2" ]
+          CONTAINS EHR e CONTAINS COMPOSITION c
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Number of documents in one CDR
+        q: >-
+          SELECT COUNT(c/uid/value) AS document_count
+          FROM ENDPOINT [ "ehrbase" ]
+          CONTAINS EHR e CONTAINS COMPOSITION c
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Refused, because it counts over several CDRs
+        q: >-
+          SELECT COUNT(c/uid/value) AS document_count
+          FROM EHR e CONTAINS COMPOSITION c
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"

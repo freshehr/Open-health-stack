@@ -1,6 +1,6 @@
 -- Runs inside the single shared Postgres (image ehrbase/ehrbase-v2-postgres),
--- mounted at /docker-entrypoint-initdb.d/02-tenants.sql so it executes AFTER the
--- image's own ehrbase bootstrap (01-*).
+-- mounted at /docker-entrypoint-initdb.d/zz-tenants.sql so it executes AFTER the
+-- image's own ehrbase bootstrap (createdb.sql); scripts run in alphabetical order.
 --
 -- Purpose: carve out the HAPI and openFHIR databases alongside EHRbase's, so all
 -- three services share ONE Postgres instance. Each gets its own database + owner

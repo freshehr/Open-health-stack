@@ -78,12 +78,16 @@ row oauth2-proxy  "oauth2-proxy/oauth2-proxy"    "quay.io/oauth2-proxy/oauth2-pr
 # hades is a team image shared by both layers (compose ${HADES_IMAGE:-...}
 # default vs chart images.hades) — the tags must agree like any shared pin.
 row hades         "freshehrteam/hades"           "ghcr.io/freshehrteam/hades"
+# These two only run with FEDERATION=1, so RUNNING is usually empty.
+row unio          "syntaric/unio"                "ghcr.io/syntaric/unio"
+row idem          "syntaric/idem"                "ghcr.io/syntaric/idem"
+# In the chart, nginx only provides Idem's https port; ingress-nginx is the edge.
+row nginx         "nginx"                        "nginx"
 
 # Components that exist in only one layer — informational, no match check:
 # - hapi: compose builds locally FROM the Dockerfile pin; the chart pulls the
 #   team's pushed ghcr.io/freshehrteam/hapi-openfhir image (push with an explicit
 #   IMAGE_TAG=).
-# - nginx: compose-only; on k8s its job is done by ingress-nginx.
 hapi_base=$(tr -d '\r' < "$HAPI_DOCKERFILE" | sed -n 's/^ARG HAPI_BASE=hapiproject\/hapi:\(.*\)$/\1/p')
 hapi_run=""; [ "$STACK_UP" = 1 ] && hapi_run=$(running_tag "ghcr.io/freshehrteam/hapi-openfhir")
 printf "$FMT" "hapi (base)"  "${hapi_base:-?}" "(local build)"        "${hapi_run:--}" "info"
@@ -92,8 +96,6 @@ printf "$FMT" "hapi (base)"  "${hapi_base:-?}" "(local build)"        "${hapi_ru
 hapi_icpt=$(tr -d '\r' < "$HAPI_DOCKERFILE" | sed -n 's/^ARG INTERCEPTOR_VERSION=\(.*\)$/\1/p')
 printf "$FMT" "hapi (icpt)"  "${hapi_icpt:-?}" "(Dockerfile ARG)"     "-" "info"
 printf "$FMT" "hapi (chart)" "-"               "$(chart_tag ghcr.io/freshehrteam/hapi-openfhir)" "-" "info"
-nginx_run=""; [ "$STACK_UP" = 1 ] && nginx_run=$(running_tag "nginx")
-printf "$FMT" "nginx"        "$(compose_tag nginx)" "(ingress-nginx)" "${nginx_run:--}" "info"
 # hades upstream JAR pin — lives in the Dockerfile ARG, not in any image tag
 # (analogous to hapi (base)). The image-tag row above tracks the TEAM tag.
 hades_jar=$(tr -d '\r' < "$HADES_DOCKERFILE" | sed -n 's/^ARG HADES_VERSION=\(.*\)$/\1/p')

@@ -80,13 +80,17 @@ SNOMED CT and LOINC are optional operator imports (see
 [Prerequisites & blockers](#prerequisites--blockers)). It is standalone for
 now — EHRbase/openFHIR/HAPI do not call it yet.
 
+**Optional: federation.** `make up FEDERATION=1` adds **Unio** (an openEHR federation gateway with a web console),
+**Idem** (which knows the EHR a patient has in each CDR) and a second EHRbase. One query through Unio then returns a patient's data from both — see [Federation](#federation).
+
 **DB topology:** **one** Postgres instance with a database each for `ehrbase`,
-`hapi` and `openfhir` — see [Database topology](#database-topology) for why, and what production should do differently.
+`hapi`, `openfhir` and `keycloak`, plus `unio`, `idem` and `ehrbase2` for federation — see [Database topology](#database-topology) for why, and what production should do differently.
 
 ## Database topology
 
-All four services share **one Postgres instance**, each with its own database (`ehrbase`, `hapi`, `openfhir`,
-`keycloak`) and owner role. The databases are created by
+All services share **one Postgres instance**, each with its own database (`ehrbase`, `hapi`, `openfhir`,
+`keycloak`, and for [federation](#federation) `unio`, `idem` and `ehrbase2`). Each has its own owner role, except `ehrbase2`,
+which uses EHRbase's. The databases are created by
 [`docker/ehrbase/init-db.sql`](docker/ehrbase/init-db.sql), which runs after the image's own EHRbase bootstrap.
 
 The instance stays on the **`ehrbase/ehrbase-v2-postgres`** image: EHRbase needs the extensions and role layout that
@@ -117,7 +121,7 @@ into (HAPI creates its JPA tables, openFHIR runs its Flyway migrations, Keycloak
 On Hetzner, **Terraform generates every password** — there are no default or well-known credentials anywhere in the
 deployed stack. `random_password` resources in [`terraform/envs/hetzner/main.tf`](terraform/envs/hetzner/main.tf)
 produce 32-char values for the Postgres superuser, the EHRbase/HAPI/openFHIR/Keycloak database roles, the Keycloak
-admin, the three OIDC client secrets and the oauth2-proxy cookie secret; the chart renders them into Secrets
+admin, the four OIDC client secrets, the oauth2-proxy cookie secret and the credentials of Unio and Idem; the chart renders them into Secrets
 (`secrets.create=true`) and substitutes them into `init-db.sql`, `cdrs.yml` and the Keycloak realm import so the
 roles, the datasources, the realm and every consumer all agree.
 
@@ -208,6 +212,7 @@ docker compose build hapi hades  # both fetch their JARs at build time (openFHIR
 #   make build && make up        # (make up also generates dev TLS certs)
 
 docker compose up -d             # all 8 services (needs the openFHIR license)
+                                 # make up FEDERATION=1 adds Unio, Idem + a second EHRbase
 docker compose ps                # wait for all to be healthy
 # First boot only: hades bootstraps its FHIR packages (fhir.db) before serving —
 # takes minutes and needs egress. From the repo root: WAIT_TIMEOUT=420 make wait.
@@ -255,7 +260,8 @@ realm template — only the secrets differ):
 | Client | Type | Used by |
 |---|---|---|
 | `api-client` | service account (`client_credentials`) | External callers: curl, `make token`, tests — holds all openFHIR scopes |
-| `hapi-svc` | service account | HAPI interceptor's HAPI→EHRbase + HAPI→openFHIR hops — least privilege, `openfhir.map` only |
+| `hapi-svc` | service account | HAPI interceptor's HAPI→EHRbase + HAPI→openFHIR hops — least privilege, `openfhir.map` only; with [federation](#federation) also Idem (`ITI-83`, `ITI-104`) |
+| `unio` | service account | Unio's patient lookups in Idem (`ITI-83` only); unused without [federation](#federation) |
 | `oauth2-proxy` | standard flow | The stack's edge Bearer validator (also the audience every service token carries) |
 
 These are the stack's *infrastructure* clients. Applications deployed
@@ -343,6 +349,86 @@ writes under a different internal tenant and is invisible to API callers in prot
 (no context / "No such … ConceptMap exists"). A
 `No EHR ID found for patient … on CDR 'local'` response also proves the interceptor → openFHIR → EHRbase path is live
 (it just means the Patient doesn't exist in HAPI yet).
+
+#### Federation
+
+Off by default. It adds three services:
+
+- **Unio**, an openEHR federation gateway: one AQL query returns a patient's data from every connected CDR. It has a web
+  console for its CDR registry.
+- **Idem**, a patient identity (PIX) manager. It knows which EHR a patient has in each CDR.
+- **ehrbase2**, a second EHRbase, so that there is something to federate. It stands in for Better's CDR.
+
+The images of Unio and Idem are private: log in once with a GitHub token that has the `read:packages` scope.
+
+```bash
+docker login ghcr.io
+make build && make up FEDERATION=1 && WAIT_TIMEOUT=420 make wait FEDERATION=1
+make template FEDERATION=1      # uploads the templates to both CDRs
+make bootstrap
+make unio-registry              # tells Unio about both CDRs and Idem
+make verify FEDERATION=1
+```
+
+On a stack from before this feature, run `make destroy` first (**it deletes all data**): the databases for Unio, Idem
+and ehrbase2 are only created on an empty Postgres volume, and Keycloak never updates a realm it already has.
+
+<details>
+<summary>To keep the data instead</summary>
+
+With the old stack running, create the databases and add the new parts of the `freshehr` realm, then continue with
+`make build && make up FEDERATION=1`:
+
+```bash
+sed -n '/^-- ── Unio/,/^-- ── Keycloak/p' docker/ehrbase/init-db.sql |
+  docker exec -i freshehr-postgres psql -v ON_ERROR_STOP=1 -U postgres
+
+KC() { docker exec -i freshehr-keycloak /opt/keycloak/bin/kcadm.sh "$@"; }
+id() { KC get "$1" -r freshehr --fields "id,$2" | jq -r ".[] | select(.$2 == \"$3\").id"; }
+KC config credentials --server http://localhost:8080/auth --realm master --user admin --password admin
+HAPI=$(id clients clientId hapi-svc)
+for s in ITI-83 ITI-104; do
+  jq ".clientScopes[] | select(.name == \"$s\")" docker/keycloak/realm-freshehr.json | KC create client-scopes -r freshehr -f -
+  KC update "clients/$HAPI/optional-client-scopes/$(id client-scopes name $s)" -r freshehr -b '{}'
+done
+jq '.clients[] | select(.clientId == "unio")' docker/keycloak/realm-freshehr.json | KC create clients -r freshehr -f -
+docker restart freshehr-keycloak   # imports the new unio-operators realm
+```
+
+</details>
+
+| Route | Service | Token |
+|---|---|---|
+| `/v1/query/aql` | Unio | `freshehr` realm (`make token`), passed on to each CDR |
+| `/ui/` | Unio console | log in as `admin@unio` / `admin` or `viewer@unio` / `viewer` |
+| `/admin/**` | Unio registry API | `unio-operators` realm; a `freshehr` token gets a 401 |
+| `/ehrbase2` | second EHRbase | `freshehr` realm |
+
+Create a patient with an EHR in both CDRs, then query both by BSN:
+
+```bash
+curl -k -X POST https://localhost/fhir/Patient \
+  -H "Authorization: Bearer $(make token)" -H 'Content-Type: application/fhir+json' \
+  -H 'X-OpenEhrCdr: local,ehrbase2' \
+  -d '{"resourceType":"Patient","identifier":[{"system":"http://fhir.nl/fhir/NamingSystem/bsn","value":"999990020"}],"name":[{"family":"Test"}]}'
+
+curl -k -X POST https://localhost/v1/query/aql \
+  -H "Authorization: Bearer $(make token)" -H 'Content-Type: application/json' \
+  -d "{\"q\":\"SELECT c/uid/value AS uid FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '999990020'\"}"
+```
+
+`rows` stays empty until data is stored for the patient; `meta.federation` shows that both CDRs were
+queried. HAPI stores to the CDR that the `X-OpenEhrCdr` header names: `local` (the default) or `ehrbase2`.
+
+**How Unio finds a patient.** A patient has a different `ehr_id` in each CDR. HAPI reports every EHR it creates to Idem,
+together with the patient's BSN, and Unio asks Idem for the EHRs that go with a BSN. In practice:
+
+- HAPI can't create patients or store openEHR data while Idem is down (it answers 500 and leaves nothing behind), and
+  Unio answers 424. Without `FEDERATION=1` HAPI doesn't use Idem at all.
+- A corrected BSN reaches Idem at once. Unio remembers a lookup for a minute, so until then the old BSN still works.
+- Patients created before Idem ran are reported the first time data is stored for them. Until then Unio can't find them.
+- Idem has no public route. HAPI calls it inside the compose network. Unio only accepts https, so nginx has a second,
+  unpublished port for it, `https://nginx:8443`, with a certificate that `make certs` creates and only Unio trusts.
 
 ### Layer 2 — Kubernetes (Helm chart)
 
@@ -844,10 +930,11 @@ Two kinds of claims appear in this README: **verified** = actually run and obser
   Hetzner k3s cluster (3 nodes + LB, DNS + Let's Encrypt TLS, in-place
   `helm upgrade`s via `terraform apply`). For hades: the image build, the
   first-boot fhir.db bootstrap, and `$lookup`/`$expand` against a running
-  container (standalone, direct port).
-- **Authored only:** the CI image-build workflow (never run in CI; currently
-  disabled), the Helm chart on kind/minikube (`helm lint` + `helm template`
-  pass; never installed on a local cluster), the hades `/terminology` edge
+  container (standalone, direct port). For [federation](#federation): the compose
+  stack with Idem, including the console login and an Idem outage.
+- **Authored only:** federation on Hetzner, the CI image-build workflow (never run in CI; currently
+  disabled), the complete Helm chart on kind/minikube (only installed there
+  without openFHIR, hades and the ingress, to test turning federation on), the hades `/terminology` edge
   route + chart objects (rendered, not deployed), the SNOMED/LOINC import
   paths (`make hades-snomed`, the k8s Job runbook — no licensed release to
   test with), and one caveat observed standalone: hades' CapabilityStatement

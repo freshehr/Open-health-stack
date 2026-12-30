@@ -32,6 +32,7 @@ stringData:
   application.yml: |-
 {{ .Files.Get "config/application.yml.tpl"
      | replace "__KC_HAPI_SVC_SECRET__" (required "secrets.values.keycloak.HAPI_SVC_SECRET is required" $v.keycloak.HAPI_SVC_SECRET)
+     | replace "__PIX_MODE__" (ternary "pixm" "local" .Values.idem.enabled)
      | indent 4 }}
 ---
 apiVersion: v1
@@ -46,6 +47,11 @@ stringData:
 {{ .Files.Get "config/cdrs.yml.tpl"
      | replace "__KC_HAPI_SVC_SECRET__" (required "secrets.values.keycloak.HAPI_SVC_SECRET is required" $v.keycloak.HAPI_SVC_SECRET)
      | indent 4 }}
+{{- if .Values.ehrbase2.enabled }}
+{{ .Files.Get "config/cdrs-ehrbase2.yml.tpl"
+     | replace "__KC_HAPI_SVC_SECRET__" $v.keycloak.HAPI_SVC_SECRET
+     | indent 4 }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Secret
@@ -61,6 +67,22 @@ stringData:
      | replace "__OPENFHIR_DB_PASS__" (required "secrets.values.openfhir.OPENFHIR_DB_PASS is required" $v.openfhir.OPENFHIR_DB_PASS)
      | replace "__KEYCLOAK_DB_PASS__" (required "secrets.values.keycloak.KC_DB_PASSWORD is required" $v.keycloak.KC_DB_PASSWORD)
      | indent 4 }}
+  {{- if .Values.unio.enabled }}
+  init-db-unio.sql: |-
+{{ .Files.Get "config/init-db-unio.sql.tpl"
+     | replace "__UNIO_DB_PASS__" (required "secrets.values.unio.UNIO_DB_PASS is required" $v.unio.UNIO_DB_PASS)
+     | indent 4 }}
+  {{- end }}
+  {{- if .Values.idem.enabled }}
+  init-db-idem.sql: |-
+{{ .Files.Get "config/init-db-idem.sql.tpl"
+     | replace "__IDEM_DB_PASS__" (required "secrets.values.idem.IDEM_POSTGRES_PASSWORD is required" $v.idem.IDEM_POSTGRES_PASSWORD)
+     | indent 4 }}
+  {{- end }}
+  {{- if .Values.ehrbase2.enabled }}
+  init-db-ehrbase2.sql: |-
+{{ .Files.Get "config/init-db-ehrbase2.sql.tpl" | indent 4 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap

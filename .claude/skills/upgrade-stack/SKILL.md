@@ -31,6 +31,8 @@ Run `make versions` and save the table — it is the "before" half of the report
 | oauth2-proxy | https://github.com/oauth2-proxy/oauth2-proxy/releases |
 | openFHIR | `https://hub.docker.com/v2/repositories/openfhir/openfhir-enterprise/tags/?page_size=25` — enterprise ONLY; if the vendor publishes only `latest`, pin by digest and note it |
 | hades | https://github.com/wardle/hades/releases (or `https://api.github.com/repos/wardle/hades/releases/latest`) |
+| Unio | `gh api /orgs/syntaric/packages/container/unio/versions` (private; needs `read:packages`) |
+| Idem | `gh api /orgs/syntaric/packages/container/idem/versions` (private; needs `read:packages`) |
 | nginx | newest stable `-alpine` line (https://nginx.org/en/download.html) |
 
 ## 4. Changelog checklist (per component, before touching any pin)
@@ -66,12 +68,22 @@ Run `make versions` and save the table — it is the "before" half of the report
   `docker/hades/Dockerfile` in lockstep — fetch the release's `.jar.sha256`
   asset for the checksum. The image tag in compose/chart is the TEAM tag
   (`ghcr.io/freshehrteam/hades:IMAGE_TAG`), not the upstream version.
-- **nginx**: config syntax deprecations affecting `docker/nginx/nginx.conf`.
+- **Unio** (`FEDERATION=1` only): renamed or removed `unio.*` settings in
+  `docker/unio/application.yml` and the chart's `unio-application.yml.tpl`?
+  Changes to its Keycloak realm or to the registry import format?
+- **Idem** (`FEDERATION=1` only): renamed or removed `idem.*` settings in
+  `docker/idem/application.yml` and the chart's `idem-application.yml.tpl`?
+  Changes to the scopes (`ITI-83`, `ITI-104`) or to how it answers a lookup? HAPI's
+  interceptor and Unio both depend on that.
+- **ehrbase-v2-postgres**: did the vendor's `createdb.sql` change? The `ehrbase2`
+  block in `docker/ehrbase/init-db.sql` and in the chart repeats it.
+- **nginx**: config syntax deprecations affecting `docker/nginx/nginx.conf` or
+  the chart's `config/idem-nginx.conf` (Idem's https port)?
 
 ## 5. Apply the pins — every location, BOTH layers
 
 - `docker/docker-compose.yml` (ehrbase, keycloak, oauth2-proxy, postgres,
-  openfhir default, nginx)
+  openfhir default, unio, idem, nginx)
 - `docker/hapi/Dockerfile` (`ARG HAPI_BASE` + `ARG INTERCEPTOR_VERSION`)
 - `docker/hades/Dockerfile` (`ARG HADES_VERSION` + `ARG HADES_SHA256`, in lockstep)
 - `charts/health-stack/values.yaml` (same tags as compose)
@@ -93,6 +105,10 @@ db is lost and must be re-imported** with `make hades-snomed SNOMED_ZIP=...`.)
 
 `make verify` must exit 0. On the bare-Composition tofhir failure: stale
 mappers — `make destroy` and redo step 6.
+
+If `ehrbase`, `postgres`, `keycloak`, `nginx`, HAPI, `unio` or `idem` was bumped, repeat steps 6-7
+with federation (needs `docker login ghcr.io`): `FEDERATION=1` on `up`, `wait`,
+`template`, `verify` and `versions`, and `make unio-registry` before `make verify`.
 
 ## 8. UI gate
 

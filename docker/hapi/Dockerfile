@@ -19,7 +19,7 @@
 # ── Global pins (both consumed by scripts/versions.sh) ───────────────────────
 # Interceptor release tag. Compiled against a specific HAPI FHIR library version;
 # keep compatible with HAPI_BASE (a major HAPI bump may need a newer release).
-ARG INTERCEPTOR_VERSION=2.0.0
+ARG INTERCEPTOR_VERSION=2.1.0
 # The upstream HAPI pin. A major base bump means pinning a newer
 # INTERCEPTOR_VERSION built against that generation.
 ARG HAPI_BASE=hapiproject/hapi:v8.4.0-3

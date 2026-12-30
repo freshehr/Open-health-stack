@@ -8,6 +8,7 @@
 #
 # Usage: scripts/wait-healthy.sh          (or: make wait)
 #   WAIT_TIMEOUT=300 scripts/wait-healthy.sh   to override the 180s default.
+# FEDERATION=1 also waits for Unio, Idem and ehrbase2.
 # On a FRESH hades volume (first boot / after make destroy) run with
 # WAIT_TIMEOUT=420: hades downloads + indexes its FHIR packages before serving.
 set -u
@@ -50,5 +51,16 @@ wait_for "hapi /fhir/metadata"     200 -H "Authorization: Bearer $TOKEN" "$EDGE/
 # First boot on a fresh volume bootstraps fhir.db before the port opens — can
 # take minutes (hence the WAIT_TIMEOUT=420 advice in the header).
 wait_for "hades /terminology metadata" 200 -H "Authorization: Bearer $TOKEN" "$EDGE/terminology/fhir/metadata"
+
+if [ "${FEDERATION:-}" = 1 ]; then
+  # Idem has no route from the host, so ask through nginx's internal https port.
+  # Its /metadata is public. (`wait_for` runs whatever `curl` is.)
+  curl() { docker exec freshehr-nginx curl "$@"; }
+  wait_for "idem /fhir/metadata"   200 https://nginx:8443/fhir/metadata
+  unset -f curl
+  wait_for "ehrbase2 /rest/status" 200 -H "Authorization: Bearer $TOKEN" "$EDGE/ehrbase2/rest/status"
+  # The console's config is public and served by Unio itself, so a 200 means Unio is up.
+  wait_for "unio /ui/config.js"    200 "$EDGE/ui/config.js"
+fi
 
 echo "All services answering."

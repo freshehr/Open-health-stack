@@ -27,6 +27,7 @@ docker/hapi/extra-classes/*.jar
 docker/nginx/certs/*.crt
 docker/nginx/certs/*.key
 docker/nginx/certs/*.pem
+docker/nginx/certs/*.p12
 *.crt
 *.key
 *.pem
