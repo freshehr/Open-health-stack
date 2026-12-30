@@ -179,6 +179,8 @@ secrets:
     idem:
       IDEM_POSTGRES_USER: idem
       IDEM_POSTGRES_PASSWORD: idem
+      # Substituted into the idem-operators realm: login `admin@idem` of IDEM Admin.
+      ADMIN_PASSWORD: admin
 
 # The Secret name each workload references. Override only if you pre-create
 # Secrets under different names.
@@ -286,7 +288,7 @@ unio:
   image:
     repository: ghcr.io/syntaric/unio
     # Must match the compose tag (docker/docker-compose.yml).
-    tag: 1.2.0
+    tag: 1.6.0
     pullPolicy: IfNotPresent
   resources: {}
   readiness:
@@ -385,10 +387,14 @@ unio:
 idem:
   enabled: false
   replicas: 1
+  console:
+    # IDEM Admin at /idem/ui/, on the public host. Whoever signs in sees and can change
+    # every patient record, so keep it off where that is not wanted.
+    enabled: false
   image:
     repository: ghcr.io/syntaric/idem
     # Must match the compose tag (docker/docker-compose.yml).
-    tag: 1.1.0
+    tag: 1.2.0
     pullPolicy: IfNotPresent
   # The container that provides the https port.
   httpsImage:
@@ -397,6 +403,9 @@ idem:
     tag: 1.31-alpine
     pullPolicy: IfNotPresent
   resources: {}
+  # The first start of a new version can migrate the database, and Idem answers nothing
+  # until that is done (about 2 minutes for a million patients). 10s × this threshold.
+  startupFailureThreshold: 60
   readiness:
     path: /actuator/health
     initialDelaySeconds: 15

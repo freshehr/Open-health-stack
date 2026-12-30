@@ -20,6 +20,9 @@ spring:
           issuer-uri: https://__DOMAIN__/auth/realms/__REALM__
 
 unio:
+  # The Ingress publishes Unio under this path and takes it off (templates/ingress.yaml).
+  # The unio-ui client in realm-unio-operators.json.tpl has it as well.
+  public-path: /unio
   federation:
     id: freshehr
     name: freshEHR federation

@@ -116,6 +116,11 @@ imagePullSecrets:
 
 idem:
   enabled: true
+  # IDEM Admin at /idem/ui/. FOR DEMOS WITH FICTIONAL PATIENTS: it is on the internet,
+  # and its one password opens every patient record. Set to false before real patient
+  # data comes in.
+  console:
+    enabled: true
 
 ehrbase2:
   enabled: true
@@ -158,3 +163,4 @@ secrets:
       REGISTRY_CLIENT_SECRET: ""
     idem:
       IDEM_POSTGRES_PASSWORD: ""
+      ADMIN_PASSWORD: ""

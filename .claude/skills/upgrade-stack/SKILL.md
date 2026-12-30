@@ -74,7 +74,10 @@ Run `make versions` and save the table — it is the "before" half of the report
 - **Idem** (`FEDERATION=1` only): renamed or removed `idem.*` settings in
   `docker/idem/application.yml` and the chart's `idem-application.yml.tpl`?
   Changes to the scopes (`ITI-83`, `ITI-104`) or to how it answers a lookup? HAPI's
-  interceptor and Unio both depend on that.
+  interceptor and Unio both depend on that. Does its changelog say "every node
+  stopped", or that the first start migrates the database? Then follow "Runbook:
+  upgrading Idem" in the chart README, and put it in the report. Changes to the
+  client or role of IDEM Admin (both copies of `realm-idem-operators.json`)?
 - **ehrbase-v2-postgres**: did the vendor's `createdb.sql` change? The `ehrbase2`
   block in `docker/ehrbase/init-db.sql` and in the chart repeats it.
 - **nginx**: config syntax deprecations affecting `docker/nginx/nginx.conf` or

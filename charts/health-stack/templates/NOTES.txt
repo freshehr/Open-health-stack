@@ -37,9 +37,12 @@
   OAuth2) · /openfhir → openFHIR (native OAuth2, per-API scopes) · /auth → Keycloak
 {{- if .Values.ehrbase2.enabled }} · /ehrbase2 → second EHRbase{{ end }}
 {{- if .Values.unio.enabled }}
-  /v1 → Unio federated queries · /ui → Unio console (user admin@unio)
+  /unio/v1 → Unio federated queries · /unio/ui/ → Unio console (user admin@unio)
+{{- if .Values.idem.console.enabled }}
+  /idem/ui/ → IDEM Admin (user admin@idem)
+{{- end }}
 
-  Idem (patient lookup for Unio) is only reachable inside the cluster.
+  Idem's FHIR API (patient lookup for Unio) is only reachable inside the cluster.
   Unio has no CDRs until its registry is loaded: see "Federation" in the chart README.
 {{- end }}
 

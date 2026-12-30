@@ -153,6 +153,10 @@ resource "random_password" "idem_db" {
   length  = 32
   special = false
 }
+resource "random_password" "idem_admin" {
+  length  = 32
+  special = false
+}
 
 # Cluster add-ons (hcloud CCM/CSI + ingress-nginx + cert-manager) + the health-stack chart.
 module "apps" {
@@ -163,6 +167,7 @@ module "apps" {
   hcloud_token      = var.hcloud_token
   network_id        = module.network.network_id
   domain            = var.domain
+  ehrbase_node_name = var.ehrbase_node_name
   letsencrypt_email = var.letsencrypt_email
 
   pg_superuser_password     = random_password.pg_superuser.result
@@ -185,6 +190,7 @@ module "apps" {
   unio_admin_password         = random_password.unio_admin.result
   unio_registry_client_secret = random_password.unio_registry_client.result
   idem_db_password            = random_password.idem_db.result
+  idem_admin_password         = random_password.idem_admin.result
 
   http_node_port       = 30080
   https_node_port      = 30443

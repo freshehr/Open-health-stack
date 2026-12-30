@@ -8,14 +8,16 @@ metadata:
   annotations:
     # This Ingress carries ONLY /fhir. Every nginx.ingress annotation below is
     # Ingress-scoped, not path-scoped, so each route whose annotation set differs
-    # needs its own object — which is why this chart renders five:
+    # needs its own object — which is why this chart renders five, and two for federation:
     #
     #   health-stack              /fhir           HAPI          — edge OAuth (auth-url), no rewrite
     #   health-stack-ehrbase      /ehrbase        EHRbase       — NO edge auth, no rewrite
-    #                             + /ehrbase2 and Unio's /v1, /ui, /admin when enabled
+    #                             + /ehrbase2 when enabled
     #   health-stack-openfhir     /openfhir       openFHIR      — NO edge auth (native), + rewrite
     #   health-stack-terminology  /terminology    hades         — edge OAuth (auth-url), + rewrite
     #   health-stack-auth         /auth, /oauth2  keycloak/o2p  — public, no rewrite
+    #   health-stack-unio         /unio/…         Unio          — NO edge auth (native), + rewrite
+    #   health-stack-idem         /idem/…         IDEM Admin    — NO edge auth (native), + rewrite, no log
     #
     # No rewrite-target here on purpose: HAPI genuinely serves under /fhir, so the
     # path passes through untouched (same as the compose nginx). Only openFHIR needs
@@ -115,19 +117,6 @@ spec:
                 name: ehrbase2
                 port:
                   number: {{ .Values.ehrbase.service.port }}
-          {{- end }}
-          {{- if .Values.unio.enabled }}
-          {{- /* Unio validates natively too: /v1 against the freshehr realm, /admin against
-                 unio-operators. Its paths are absolute, so it can't move under a prefix. */}}
-          {{- range list "/v1" "/ui" "/admin" }}
-          - path: {{ . }}
-            pathType: Prefix
-            backend:
-              service:
-                name: unio
-                port:
-                  number: {{ $.Values.unio.service.port }}
-          {{- end }}
           {{- end }}
 {{- end }}
 ---
@@ -305,4 +294,101 @@ spec:
                 port:
                   number: {{ .Values.oauth2Proxy.service.port }}
           {{- end }}
+{{- end }}
+---
+{{- if and .Values.ingress.enabled .Values.unio.enabled }}
+{{/*
+Unio, prefix-stripped like /openfhir (unio.public-path tells Unio about the prefix).
+No edge auth: Unio validates /v1 against the freshehr realm and /admin against
+unio-operators itself. The regex lets only these three through, so that /actuator
+stays inside the cluster.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: health-stack-unio
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "unio") | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$1
+    {{- with .Values.ingress.annotations }}
+    {{- range $k, $v := . }}
+    {{- if ne $k "nginx.ingress.kubernetes.io/use-regex" }}
+    {{ $k }}: {{ $v | quote }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if .Values.ingress.tls.enabled }}
+    cert-manager.io/cluster-issuer: {{ .Values.ingress.tls.clusterIssuer }}
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /unio/((?:v1|ui|admin)(?:/.*)?)$
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: unio
+                port:
+                  number: {{ .Values.unio.service.port }}
+{{- end }}
+---
+{{- if and .Values.ingress.enabled .Values.idem.enabled .Values.idem.console.enabled }}
+{{/*
+IDEM Admin, prefix-stripped (idem.console.public-path). No edge auth: Idem validates
+/admin against the idem-operators realm itself. The regex keeps /fhir and /actuator
+inside the cluster. No access log, because it would hold patient data: "Try it out"
+sends identifiers in the query.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: health-stack-idem
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "idem") | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$1
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+    {{- with .Values.ingress.annotations }}
+    {{- range $k, $v := . }}
+    {{- if ne $k "nginx.ingress.kubernetes.io/use-regex" }}
+    {{ $k }}: {{ $v | quote }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if .Values.ingress.tls.enabled }}
+    cert-manager.io/cluster-issuer: {{ .Values.ingress.tls.clusterIssuer }}
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /idem/((?:ui|admin)(?:/.*)?)$
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: idem
+                port:
+                  name: http
 {{- end }}

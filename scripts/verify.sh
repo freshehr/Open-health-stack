@@ -189,6 +189,7 @@ if [ "${FEDERATION:-}" = 1 ]; then
   BSN_SYSTEM=http://fhir.nl/fhir/NamingSystem/bsn
   run=$(printf '%08d' $(( $(date +%s) % 100000000 )))
   BSN=9$run; NEW_BSN=8$run
+  started=$(date +%s)
 
   # The token Unio itself asks Idem with.
   UNIO_TOKEN=$(KC_API_CLIENT_ID=unio KC_API_CLIENT_SECRET="${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
@@ -208,7 +209,7 @@ if [ "${FEDERATION:-}" = 1 ]; then
     curl -sk -w '\n%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" \
       -H 'Content-Type: application/json' -H 'Accept: application/json' \
       -d "{\"q\":\"SELECT c/uid/value AS uid FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '$1'\"}" \
-      "$EDGE/v1/query/aql"
+      "$EDGE/unio/v1/query/aql"
   }
 
   # 10a. Creating a Patient creates an EHR in each CDR, and Idem knows them.
@@ -279,7 +280,12 @@ if [ "${FEDERATION:-}" = 1 ]; then
     'https://nginx:8443/fhir/Patient/$ihe-pix' --data-urlencode "sourceIdentifier=$BSN_SYSTEM|$NEW_BSN")"
   assert_eq "Idem has no published port" "" "$(docker port freshehr-idem)$(docker port freshehr-nginx 8443 2>/dev/null)"
 
-  # 10e. Last, because Unio remembers the lookup of the old BSN for binding-ttl (1m).
+  # 10e. A lookup has the BSN in its address, which must not end up in nginx's log.
+  nginx_log=$(docker logs --since "$started" freshehr-nginx 2>&1)
+  assert_contains "nginx logs the lookups in Idem" '"GET /fhir/Patient/(\$|%24)ihe-pix HTTP' "$nginx_log"
+  assert_eq "nginx's log has no BSN" 0 "$(printf '%s' "$nginx_log" | grep -cE "$BSN|$NEW_BSN")"
+
+  # 10f. Last, because Unio remembers the lookup of the old BSN for binding-ttl (1m).
   deadline=$(( $(date +%s) + 75 ))
   while old=$(unio_query "$BSN"); ! printf '%s' "$old" | grep -q '"rows":\[\]' && [ "$(date +%s)" -lt "$deadline" ]; do
     sleep 3

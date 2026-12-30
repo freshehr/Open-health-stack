@@ -88,6 +88,12 @@ variable "domain" {
   default     = ""
 }
 
+variable "ehrbase_node_name" {
+  description = "openEHR system_id of EHRbase; the second EHRbase gets ehrbase2.<this>. Part of every composition id, so never change it on an installation with data. Set it to the old domain when `domain` changes. Empty = same as domain."
+  type        = string
+  default     = ""
+}
+
 variable "letsencrypt_email" {
   description = "Contact email for the cert-manager Let's Encrypt ClusterIssuer."
   type        = string

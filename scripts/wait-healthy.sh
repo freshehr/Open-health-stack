@@ -60,7 +60,7 @@ if [ "${FEDERATION:-}" = 1 ]; then
   unset -f curl
   wait_for "ehrbase2 /rest/status" 200 -H "Authorization: Bearer $TOKEN" "$EDGE/ehrbase2/rest/status"
   # The console's config is public and served by Unio itself, so a 200 means Unio is up.
-  wait_for "unio /ui/config.js"    200 "$EDGE/ui/config.js"
+  wait_for "unio /ui/config.js"    200 "$EDGE/unio/ui/config.js"
 fi
 
 echo "All services answering."

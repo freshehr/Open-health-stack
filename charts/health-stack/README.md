@@ -35,7 +35,7 @@ helm upgrade --install health-stack charts/health-stack \
 
 Prod uses ingress-nginx + cert-manager + Let's Encrypt.
 
-### Routing and auth — five Ingress objects
+### Routing and auth — five Ingress objects, and two for federation
 
 `auth-url` and `rewrite-target` are **Ingress-level** annotations, not per-path, so
 each route with a different annotation set needs its own object:
@@ -44,10 +44,15 @@ each route with a different annotation set needs its own object:
 |---|---|---|---|---|
 | `health-stack` | `/fhir` | HAPI | ✅ | — |
 | `health-stack-ehrbase` | `/ehrbase` | EHRbase | ❌ (validates natively) | — |
-| | `/ehrbase2`; `/v1`, `/ui`, `/admin` | second EHRbase; Unio (only when [enabled](#federation-unio-idem--a-second-ehrbase)) | ❌ (validate natively) | — |
+| | `/ehrbase2` | second EHRbase (only when [enabled](#federation-unio-idem--a-second-ehrbase)) | ❌ (validates natively) | — |
 | `health-stack-openfhir` | `/openfhir` | openFHIR | ❌ (validates natively, per-API scopes) | strips prefix |
 | `health-stack-terminology` | `/terminology` | hades | ✅ (no app-level auth; SNOMED licensing) | strips prefix |
 | `health-stack-auth` | `/auth`, `/oauth2` | Keycloak / oauth2-proxy | public | — |
+| `health-stack-unio` | `/unio/v1`, `/unio/ui`, `/unio/admin` | Unio (`unio.enabled`) | ❌ (validates natively) | strips prefix |
+| `health-stack-idem` | `/idem/ui`, `/idem/admin` | IDEM Admin (`idem.console.enabled`) | ❌ (validates natively) | strips prefix |
+
+The last two let nothing else through: Idem's `/fhir` and both `/actuator` give a 404. `health-stack-idem` writes no access
+log, because a request sent with *Try it out* can have a BSN in its query.
 
 hades serves its FHIR API under `/fhir/...` on its own port, and `/fhir` at the
 edge belongs to HAPI — so the public shape is
@@ -159,6 +164,9 @@ only there, and the community `openfhir` image is Mongo-only.
 | `hades.env.JAVA_OPTS` | `-Xmx1g` | hades heap (`-Xmx2g` in `values-hetzner.yaml` for SNOMED-loaded sizing) |
 | `hades.startupFailureThreshold` | `60` | First-boot budget: 10s × this while hades bootstraps its FHIR packages |
 | `unio.enabled` / `idem.enabled` / `ehrbase2.enabled` | `false` | (**on** in `values-hetzner.yaml`) Federation gateway / patient identity manager / second EHRbase, see [Federation](#federation-unio-idem--a-second-ehrbase) |
+| `idem.console.enabled` | `false` | (**on** in `values-hetzner.yaml` and `values-dev.yaml`) [IDEM Admin](#idem-admin) at `/idem/ui/`. Its password is `secrets.values.idem.ADMIN_PASSWORD` |
+| `idem.startupFailureThreshold` | `60` | 10s × this for Idem to start, which includes migrating its database after an upgrade |
+| `ehrbase2.nodeName` | `""` | openEHR `system_id` of the second EHRbase; empty = `ehrbase2.<ingress.host>`. Set it before [changing the domain](#runbook-changing-the-domain) |
 | `unio.diagnostics.*` | `false` | Unio's demo tools: `payload-capture`, `query-tools`, `fault-simulation`, `viewer-access` (**all on** in `values-hetzner.yaml` and `values-dev.yaml`), and the playground's `example-queries`. See [Demo tools](#demo-tools) |
 | `imagePullSecrets` | `[]` | (`ghcr-pull` in `values-hetzner.yaml`) Applied to every pod; needed for the private images of Unio and Idem |
 | `postgres.storage` | `5Gi` | PVC size for the shared Postgres |
@@ -176,7 +184,7 @@ What these services do is described in the repo README → Federation. All are o
   create patients or store openEHR data while Idem is down.
 - `ehrbase2.enabled` adds a second EHRbase to query.
 
-Idem has no Ingress. HAPI calls it on `http://idem:8080`. Unio only accepts https, so an nginx container in Idem's pod
+Only IDEM Admin has an Ingress, Idem's FHIR API has none. HAPI calls it on `http://idem:8080`. Unio only accepts https, so an nginx container in Idem's pod
 provides `https://idem:8443`. **cert-manager** must be installed for its certificate, which comes from a CA of its own that
 only Unio trusts.
 
@@ -224,8 +232,8 @@ If the cluster already runs this chart without federation, do the
    done
    ```
 
-5. **Load Unio's registry.** Each `systemId` must be the CDR's own `SERVER_NODENAME`. Terraform sets the first to the
-   domain; the second is `ehrbase2.<domain>` unless `ehrbase2.nodeName` is set. The address of Idem differs from compose.
+5. **Load Unio's registry.** Each `systemId` must be the CDR's own `SERVER_NODENAME`. Terraform sets them to
+   `ehrbase_node_name` and `ehrbase2.<ehrbase_node_name>`, where `ehrbase_node_name` is the domain unless you set it. The address of Idem differs from compose.
    The commands read all of this from the cluster, so they work without Terraform too.
    An import can't contain secrets, so a second call stores the one that Unio asks Idem with. Without it Unio can't find
    patients. Run both again after changing the registry.
@@ -245,15 +253,24 @@ If the cluster already runs this chart without federation, do the
      | .communities[] |= (.fhirBaseUrl |= sub("//nginx:"; "//idem:") | .oauthTokenEndpoint |= sub("//nginx:"; "//idem:"))' \
      docker/unio/registry.json)
 
-   echo "$REGISTRY" | curl -sS -X POST https://$D/admin/registry/import -H "Authorization: Bearer $TOKEN" \
+   echo "$REGISTRY" | curl -sS -X POST https://$D/unio/admin/registry/import -H "Authorization: Bearer $TOKEN" \
      -H 'Content-Type: application/json' --data-binary @- -w '\n%{http_code}\n'
    echo "$REGISTRY" | jq --arg s "$(client_secret freshehr unio)" '.communities[0] + {oauthClientSecret: $s}' |
-     curl -sS -X PUT https://$D/admin/registry/communities/freshehr -H "Authorization: Bearer $TOKEN" \
+     curl -sS -X PUT https://$D/unio/admin/registry/communities/freshehr -H "Authorization: Bearer $TOKEN" \
        -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}\n'
    ```
 
-The console is at `https://<ingress.host>/ui/`, user `admin@unio`, with the password `unio_admin_password` from
+The console is at `https://<ingress.host>/unio/ui/`, user `admin@unio`, with the password `unio_admin_password` from
 `terraform output -json credentials`.
+
+### IDEM Admin
+
+At `https://<ingress.host>/idem/ui/`, user `admin@idem`, with the password `idem_admin_password` from
+`terraform output -json credentials`. Its admins are in the realm `idem-operators`.
+
+**An admin sees and can change every patient record**, and one password protects it on the internet. Set
+`idem.console.enabled: false` before real patient data comes in. All consoles share one host, so to a browser they are one
+site: a script injected into one could take an admin's token of another.
 
 ### Runbook: turning federation on in an existing cluster
 
@@ -296,11 +313,44 @@ done
 echo "$REALM" | jq '.clients[] | select(.clientId == "unio")' | KC create clients -r freshehr -f -
 ```
 
-The `unio-operators` realm needs nothing: Keycloak imports it when its pod restarts, because it doesn't exist yet.
+The realms `unio-operators` and `idem-operators` need nothing: Keycloak imports them when its pod restarts, because they
+don't exist yet.
 Without Terraform, let `pw` print the passwords that you put into the Secrets.
 
 Then continue with step 3 above. Patients from before Idem are reported the first time data is stored for them. Until then
 Unio can't find them.
+
+### Runbook: upgrading Idem
+
+**Two versions of Idem must never run side by side.** Records that 1.1 writes while 1.2 runs can't be found by name in IDEM
+Admin. The Deployment has `strategy: Recreate` for this, which already works for the upgrade from chart 0.5.1. Stop Idem
+yourself all the same, so that the backup below is complete. HAPI can't create patients until the new one runs.
+
+1. Read Idem's changelog for "every node stopped", and for how long the first start takes. It migrates the database and
+   answers nothing until that is done. `idem.startupFailureThreshold` allows 10 minutes.
+2. Stop it, wait until the pod is gone, and back up its database. An older Idem must not run on a migrated one, so this is
+   the only way back:
+
+   ```bash
+   kubectl scale deploy/idem -n health-stack --replicas=0
+   kubectl wait --for=delete pod -l app.kubernetes.io/name=idem -n health-stack --timeout=2m
+   kubectl exec -n health-stack postgres-0 -- pg_dump -U postgres -Fc idem > idem.dump
+   ```
+
+3. Upgrade. Helm sets the replicas back to 1.
+
+   ```bash
+   terraform -chdir=terraform/envs/hetzner apply
+   ```
+
+To go back, stop Idem, restore the dump, and only then deploy the older version:
+
+```bash
+kubectl exec -i -n health-stack postgres-0 -- pg_restore -U postgres -d idem --clean --if-exists < idem.dump
+```
+
+**From chart 0.5.1 or older**, Unio also moves from `/ui`, `/admin` and `/v1` to `/unio/…`. Add the new address of its
+console before the upgrade, as in step 3 of the next runbook. The old addresses stop working.
 
 ### Demo tools
 
@@ -357,6 +407,55 @@ runs outside any request context) live under a different tenant than
 `POST /$bootstrap` plus the `*_conceptmap.json` POSTs, i.e. the equivalent of
 `make bootstrap` against `https://<host>` — with a freshehr-realm token. Old
 rows are orphaned, not migrated.
+
+## Runbook: changing the domain
+
+Everything follows `ingress.host`, which Terraform sets from `domain`, except two things that you have to look after:
+
+- **The openEHR `system_id` of EHRbase must stay as it is.** It is part of every composition id and in Unio's registry.
+- **Keycloak never updates a realm it already has**, so its clients have to be told about the new host.
+
+All tokens become invalid, because the host is in their issuer. Everybody logs in again, and services that check tokens
+restart until the new certificate is there.
+
+1. **Create the DNS record** for the new host, pointing to the same load balancer, and wait until it resolves. Let's Encrypt
+   needs it.
+2. **Keep the `system_id`** in `terraform.tfvars`. It is the first domain this installation had:
+
+   ```hcl
+   domain            = "new.example.com"
+   ehrbase_node_name = "old.example.com"
+   ```
+
+   Without Terraform: `secrets.values.ehrbase.SERVER_NODENAME` (or the key in your own `ehrbase-secret`) and
+   `ehrbase2.nodeName`, which is `ehrbase2.<old domain>`.
+3. **Add the new addresses** to the clients, next to the old ones. Users notice nothing yet.
+
+   ```bash
+   OLD=old.example.com; NEW=new.example.com
+   KC() { kubectl exec -i -n health-stack deploy/keycloak -- /opt/keycloak/bin/kcadm.sh "$@"; }
+   KC config credentials --server http://localhost:8080/auth --realm master --user admin \
+     --password "$(terraform -chdir=terraform/envs/hetzner output -raw keycloak_admin_password)"
+   # add_urls <realm> <client> <path>: allows https://$NEW<path> for login and logout
+   add_urls() {
+     KC get clients -r "$1" -q clientId="$2" | jq --arg new "https://$NEW" --arg path "$3" '.[0]
+       | .redirectUris = (.redirectUris + [$new + $path] | unique) | .webOrigins = (.webOrigins + [$new] | unique)
+       | if (.attributes["post.logout.redirect.uris"] // "+") != "+" then   # + means: the same as for login
+           .attributes["post.logout.redirect.uris"] |= (split("##") + [$new + $path] | unique | join("##")) else . end' > client.json
+     KC update "clients/$(jq -r .id client.json)" -r "$1" -f - < client.json && rm client.json
+   }
+   add_urls freshehr       oauth2-proxy /oauth2/callback
+   add_urls unio-operators unio-ui      '/unio/ui/*'
+   add_urls idem-operators idem-ui      /idem/ui/      # not if this realm doesn't exist yet
+   ```
+
+4. **Read `terraform plan`, then apply.** `SERVER_NODENAME` must not change. If the apply times out while the certificate is
+   being issued, run it again.
+5. **Applications next to the stack** have the issuer in their own configuration. For freshehr-nictiz-ui, as soon as the
+   certificate is ready: `helm upgrade nictiz-ui … --reuse-values --set oidc.issuerUrl=https://<new>/auth/realms/freshehr`.
+6. **Check:** the issuer in `/auth/realms/freshehr/.well-known/openid-configuration` is the new host, a composition from
+   before still has the same id, and one Unio query returns rows from both CDRs. Unio's registry needs no change.
+7. **Remove the old addresses** from the clients, and the old DNS record. Until then, setting `domain` back undoes it all.
 
 ## Runbook: importing SNOMED CT into hades (one-off Job)
 

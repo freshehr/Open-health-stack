@@ -53,6 +53,11 @@ unio:
     fault-simulation: true
     viewer-access: true
 
+# IDEM Admin (only with idem.enabled=true), login admin@idem / admin.
+idem:
+  console:
+    enabled: true
+
 # Dev convenience: render the example Secrets so pods start without extra steps.
 # This includes the keycloak/oauth2-proxy dev secrets (fixed values mirroring the
 # compose stack). NOTE: EHRbase runs in OAUTH mode and fetches OIDC discovery

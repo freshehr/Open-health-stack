@@ -22,8 +22,9 @@
 #   /terminology  edge-validated by nginx auth_request -> oauth2-proxy
 #   /auth         Keycloak itself, public (token/discovery endpoints)
 #   /ehrbase2     (federation) validates natively, like /ehrbase
-#   /v1           (federation) Unio validates natively, freshehr realm
-#   /ui, /admin   (federation) Unio console, unio-operators realm
+#   /unio/v1      (federation) Unio validates natively, freshehr realm
+#   /unio/ui, /unio/admin   (federation) Unio console, unio-operators realm
+#   /idem/ui, /idem/admin   (federation) IDEM Admin, idem-operators realm
 # Get a Bearer token with `make token` (client_credentials, api-client).
 #
 # Usage:
@@ -181,10 +182,12 @@ services:
 
   # ── Idem (PIX manager, profile `federation`) ──────────────────────────────
   # Knows which EHR a patient has in each CDR. No published port: HAPI calls it
-  # directly, Unio through nginx's internal https port.
+  # directly, Unio through nginx's internal https port. Only its admin UI is
+  # public, at /idem/ui/.
+  # Never run two versions at once: stop the old one before starting the next.
   idem:
     # Private package, like Unio's.
-    image: ghcr.io/syntaric/idem:1.1.0
+    image: ghcr.io/syntaric/idem:1.2.0
     container_name: freshehr-idem
     profiles: [federation]
     environment:
@@ -211,7 +214,7 @@ services:
   # ── Unio (openEHR federation gateway + console, profile `federation`) ─────
   unio:
     # Private package: `docker login ghcr.io` with read access first.
-    image: ghcr.io/syntaric/unio:1.2.0
+    image: ghcr.io/syntaric/unio:1.6.0
     container_name: freshehr-unio
     profiles: [federation]
     environment:
@@ -288,9 +291,10 @@ services:
       #   companion apps that self-register clients via the admin API (e.g.
       #   nictiz-ui's `npm run register`) still get realm_access.roles; the
       #   stack's own imported clients rely on their per-client mappers.
-      # - The whole directory is imported: realm-unio-operators.json (the Unio
-      #   console's operators) comes along even when federation is off, so the
-      #   profile can be switched on later without a volume wipe.
+      # - The whole directory is imported: realm-unio-operators.json and
+      #   realm-idem-operators.json (who may use the consoles of Unio and Idem)
+      #   come along even when federation is off, so the profile can be switched
+      #   on later without a volume wipe.
       # - Client `description` fields cap at 255 chars (DB column); longer
       #   values abort the whole import with "value too long".
       - ./keycloak:/opt/keycloak/data/import:ro

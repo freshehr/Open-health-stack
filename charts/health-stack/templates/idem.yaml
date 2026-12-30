@@ -4,7 +4,8 @@ Idem: the PIX manager that knows which EHR a patient has in each CDR. HAPI repor
 to it and Unio looks patients up in it. The image is private, so imagePullSecrets
 must be set. Needs Keycloak: every caller needs a token.
 
-Deliberately no Ingress: HAPI calls :8080 and Unio :8443, both inside the cluster.
+HAPI calls :8080 and Unio :8443, both inside the cluster. Only IDEM Admin has an Ingress
+(idem.console.enabled, see ingress.yaml); /fhir deliberately has none.
 Unio only accepts https, so an nginx container in this pod provides that port.
 cert-manager issues its certificate from a CA of its own, and also writes the trust
 store that Unio reads (see unio.yaml).
@@ -12,7 +13,8 @@ store that Unio reads (see unio.yaml).
 {{- if not .Values.keycloak.enabled }}{{ fail "idem.enabled needs keycloak.enabled" }}{{ end }}
 {{- $config := .Files.Get "config/idem-application.yml.tpl"
      | replace "__DOMAIN__" .Values.ingress.host
-     | replace "__REALM__" .Values.keycloak.realm }}
+     | replace "__REALM__" .Values.keycloak.realm
+     | replace "__CONSOLE__" (.Values.idem.console.enabled | toString) }}
 {{- $nginx := .Files.Get "config/idem-nginx.conf"
      | replace "__KEYCLOAK_PORT__" (.Values.keycloak.service.port | toString) }}
 {{- $labels := include "health-stack.componentLabels" (dict "ctx" . "name" "idem") }}
@@ -111,6 +113,11 @@ metadata:
     {{- $labels | nindent 4 }}
 spec:
   replicas: {{ .Values.idem.replicas }}
+  # Two versions must never run side by side: records written by the older one can't be
+  # found by name in IDEM Admin. So the old pod stops first, and until the new one is
+  # ready HAPI can't create patients.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "health-stack.selectorLabels" (dict "name" "idem") | nindent 6 }}
@@ -143,6 +150,14 @@ spec:
               mountPath: /app/config/application.yml
               subPath: application.yml
               readOnly: true
+          # The first start of a new version can migrate the database, and Idem answers
+          # nothing until that is done. A start that is stopped halfway begins again.
+          startupProbe:
+            httpGet:
+              path: {{ .Values.idem.liveness.path }}
+              port: http
+            periodSeconds: 10
+            failureThreshold: {{ .Values.idem.startupFailureThreshold }}
           readinessProbe:
             httpGet:
               path: {{ .Values.idem.readiness.path }}

@@ -44,7 +44,7 @@ jobs:
           # Same dummy secrets as the render step below — without them lint emits
           # "missing required values" warnings per invocation, which is
           # noise that would hide a real one. See that step for why they exist.
-          DUMMY='--set secrets.values.keycloak.API_CLIENT_SECRET=ci --set secrets.values.keycloak.HAPI_SVC_SECRET=ci --set secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET=ci --set secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_PASSWORD=ci --set secrets.values.keycloak.KC_DB_PASSWORD=ci --set secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET=ci --set secrets.values.keycloak.UNIO_CLIENT_SECRET=ci --set secrets.values.idem.IDEM_POSTGRES_PASSWORD=ci --set secrets.values.unio.UNIO_DB_PASS=ci --set secrets.values.unio.UNIO_REGISTRY_SECRET_KEY=ci --set secrets.values.unio.UNIO_REF_HASH_SECRET=ci --set secrets.values.unio.ADMIN_PASSWORD=ci --set secrets.values.unio.REGISTRY_CLIENT_SECRET=ci'
+          DUMMY='--set secrets.values.keycloak.API_CLIENT_SECRET=ci --set secrets.values.keycloak.HAPI_SVC_SECRET=ci --set secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET=ci --set secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_PASSWORD=ci --set secrets.values.keycloak.KC_DB_PASSWORD=ci --set secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET=ci --set secrets.values.keycloak.UNIO_CLIENT_SECRET=ci --set secrets.values.idem.IDEM_POSTGRES_PASSWORD=ci --set secrets.values.idem.ADMIN_PASSWORD=ci --set secrets.values.unio.UNIO_DB_PASS=ci --set secrets.values.unio.UNIO_REGISTRY_SECRET_KEY=ci --set secrets.values.unio.UNIO_REF_HASH_SECRET=ci --set secrets.values.unio.ADMIN_PASSWORD=ci --set secrets.values.unio.REGISTRY_CLIENT_SECRET=ci'
           helm lint "$CHART_DIR" $DUMMY
           for f in hetzner dev; do
             echo "── lint values-$f ──"
@@ -66,7 +66,7 @@ jobs:
           #
           # The values are meaningless and never leave this runner; they exist
           # so the templates can be exercised at all.
-          DUMMY='--set secrets.values.keycloak.API_CLIENT_SECRET=ci --set secrets.values.keycloak.HAPI_SVC_SECRET=ci --set secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET=ci --set secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_PASSWORD=ci --set secrets.values.keycloak.KC_DB_PASSWORD=ci --set secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET=ci --set secrets.values.keycloak.UNIO_CLIENT_SECRET=ci --set secrets.values.idem.IDEM_POSTGRES_PASSWORD=ci --set secrets.values.unio.UNIO_DB_PASS=ci --set secrets.values.unio.UNIO_REGISTRY_SECRET_KEY=ci --set secrets.values.unio.UNIO_REF_HASH_SECRET=ci --set secrets.values.unio.ADMIN_PASSWORD=ci --set secrets.values.unio.REGISTRY_CLIENT_SECRET=ci'
+          DUMMY='--set secrets.values.keycloak.API_CLIENT_SECRET=ci --set secrets.values.keycloak.HAPI_SVC_SECRET=ci --set secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET=ci --set secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_PASSWORD=ci --set secrets.values.keycloak.KC_DB_PASSWORD=ci --set secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET=ci --set secrets.values.keycloak.UNIO_CLIENT_SECRET=ci --set secrets.values.idem.IDEM_POSTGRES_PASSWORD=ci --set secrets.values.idem.ADMIN_PASSWORD=ci --set secrets.values.unio.UNIO_DB_PASS=ci --set secrets.values.unio.UNIO_REGISTRY_SECRET_KEY=ci --set secrets.values.unio.UNIO_REF_HASH_SECRET=ci --set secrets.values.unio.ADMIN_PASSWORD=ci --set secrets.values.unio.REGISTRY_CLIENT_SECRET=ci'
 
           # Render must produce valid, non-empty YAML for both openFHIR modes and
           # for each per-cloud values file.
@@ -78,7 +78,7 @@ jobs:
           render
           render --set secrets.create=true
           # Federation is off by default, and on in values-hetzner.yaml.
-          FEDERATION='--set unio.enabled=true --set idem.enabled=true --set ehrbase2.enabled=true --set secrets.create=true'
+          FEDERATION='--set unio.enabled=true --set idem.enabled=true --set idem.console.enabled=true --set ehrbase2.enabled=true --set secrets.create=true'
           for f in hetzner dev; do
             render -f "$CHART_DIR/values-$f.yaml"
             render -f "$CHART_DIR/values-$f.yaml" $FEDERATION

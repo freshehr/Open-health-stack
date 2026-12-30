@@ -21,6 +21,9 @@ admin_ssh_cidrs = ["0.0.0.0/0", "::/0"]
 # ── Apps / ingress ───────────────────────────────────────────────────────────
 domain            = "health.example.com" # must resolve to the LB IP (output after apply)
 letsencrypt_email = "you@example.com"
+# The openEHR system_id of EHRbase, part of every composition id. Only needed when you
+# change `domain` on an installation with data: set it to the old domain first.
+# ehrbase_node_name = "health.example.com"
 
 # Two-phase apply: set install_apps=false for the first apply (cluster only),
 # then true (default) for the second. See providers.tf.

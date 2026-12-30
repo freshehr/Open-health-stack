@@ -72,6 +72,8 @@ output "credentials" {
     unio_admin_password         = random_password.unio_admin.result
     unio_registry_client_secret = random_password.unio_registry_client.result
     idem_db                     = random_password.idem_db.result
+    idem_admin_user             = "admin@idem"
+    idem_admin_password         = random_password.idem_admin.result
   }
 }
 

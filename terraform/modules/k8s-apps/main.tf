@@ -8,6 +8,11 @@ terraform {
 # ── Inputs ────────────────────────────────────────────────────────────────────
 variable "kubeconfig_path" { type = string }
 variable "domain" { type = string }
+# openEHR system_id of the first EHRbase. Empty = the domain.
+variable "ehrbase_node_name" {
+  type    = string
+  default = ""
+}
 variable "letsencrypt_email" { type = string }
 
 variable "http_node_port" {
@@ -120,11 +125,19 @@ variable "idem_db_password" {
   type      = string
   sensitive = true
 }
+variable "idem_admin_password" {
+  type      = string
+  sensitive = true
+}
 # ingress-nginx Service type. NodePort on Hetzner — the hcloud LB fronts the pinned
 # NodePorts below.
 variable "ingress_service_type" {
   type    = string
   default = "NodePort"
+}
+
+locals {
+  ehrbase_node_name = var.ehrbase_node_name != "" ? var.ehrbase_node_name : var.domain
 }
 
 # ============================================================================
@@ -279,9 +292,15 @@ resource "helm_release" "health_stack" {
     name  = "secrets.values.ehrbase.DB_PASS_ADMIN"
     value = var.ehrbase_db_admin_password
   }
+  # The openEHR system_ids of both EHRbases. They are part of every composition id and of
+  # Unio's registry, so they must stay the same when the domain changes.
   set {
     name  = "secrets.values.ehrbase.SERVER_NODENAME"
-    value = var.domain
+    value = local.ehrbase_node_name
+  }
+  set {
+    name  = "ehrbase2.nodeName"
+    value = "ehrbase2.${local.ehrbase_node_name}"
   }
   # HAPI + openFHIR datasource creds; init-db.sql creates these roles with the
   # same values (rendered from these Secret values).
@@ -355,6 +374,10 @@ resource "helm_release" "health_stack" {
   set_sensitive {
     name  = "secrets.values.idem.IDEM_POSTGRES_PASSWORD"
     value = var.idem_db_password
+  }
+  set_sensitive {
+    name  = "secrets.values.idem.ADMIN_PASSWORD"
+    value = var.idem_admin_password
   }
 
   # Terraform-owned overrides: real domain + issuer email.

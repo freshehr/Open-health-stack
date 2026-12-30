@@ -37,20 +37,20 @@ Compose and chart MUST declare the same tag for shared components;
 
 | Component        | Compose                            | Chart                                | Notes |
 |------------------|------------------------------------|--------------------------------------|-------|
-| ehrbase          | `docker/docker-compose.yml:87`     | `charts/health-stack/values.yaml:232`| version-coupled env, see below. `ehrbase2` uses the same pin in both layers |
-| keycloak         | `docker/docker-compose.yml:239`    | `charts/health-stack/values.yaml:493`| |
-| oauth2-proxy     | `docker/docker-compose.yml:320`    | `charts/health-stack/values.yaml:523`| |
-| postgres         | `docker/docker-compose.yml:351`    | `charts/health-stack/values.yaml:537`| must stay the ehrbase vendor image |
-| openfhir         | `docker/docker-compose.yml:390`    | `charts/health-stack/values.yaml:422`| must stay `openfhir-enterprise` |
-| unio             | `docker/docker-compose.yml:214`    | `charts/health-stack/values.yaml:289`| private image; only runs with `FEDERATION=1` / `unio.enabled` |
-| idem             | `docker/docker-compose.yml:187`    | `charts/health-stack/values.yaml:391`| private image; only runs with `FEDERATION=1` / `idem.enabled` |
-| nginx            | `docker/docker-compose.yml:456`    | `charts/health-stack/values.yaml:397`| the chart only uses it for Idem's https port; its edge is ingress-nginx |
+| ehrbase          | `docker/docker-compose.yml:88`     | `charts/health-stack/values.yaml:234`| version-coupled env, see below. `ehrbase2` uses the same pin in both layers |
+| keycloak         | `docker/docker-compose.yml:242`    | `charts/health-stack/values.yaml:502`| |
+| oauth2-proxy     | `docker/docker-compose.yml:324`    | `charts/health-stack/values.yaml:532`| |
+| postgres         | `docker/docker-compose.yml:355`    | `charts/health-stack/values.yaml:546`| must stay the ehrbase vendor image |
+| openfhir         | `docker/docker-compose.yml:394`    | `charts/health-stack/values.yaml:431`| must stay `openfhir-enterprise` |
+| unio             | `docker/docker-compose.yml:217`    | `charts/health-stack/values.yaml:291`| private image; only runs with `FEDERATION=1` / `unio.enabled` |
+| idem             | `docker/docker-compose.yml:190`    | `charts/health-stack/values.yaml:397`| never run two versions at once, see below; private image; only runs with `FEDERATION=1` / `idem.enabled` |
+| nginx            | `docker/docker-compose.yml:460`    | `charts/health-stack/values.yaml:403`| the chart only uses it for Idem's https port; its edge is ingress-nginx |
 | hapi (upstream)  | `docker/hapi/Dockerfile:25` (`ARG HAPI_BASE`) | —                         | the real HAPI pin; compose builds locally |
 | hapi (interceptor) | `docker/hapi/Dockerfile:22` (`ARG INTERCEPTOR_VERSION`) | — | openFHIR interceptor; fetched at build from the GitHub release asset (`releases ≥ 2.0.0` ship the jar; older tags have none → build fails). No sha256 asset published upstream. |
 | hapi (pushed)    | —                                  | `charts/health-stack/values.yaml:96` + `values-hetzner.yaml:50` (prod override — the tag terraform actually deploys) | team image on `ghcr.io/freshehr` (CI `build-images.yml`); chart pins an explicit tag matching `Chart.yaml version` — produced by CI's `type=semver` on the `v<version>` git tag (or `make images-push IMAGE_TAG=<version>`). **`values-hetzner.yaml` overrides win for prod — bump the tag THERE too.** Publish the tag before `terraform apply`. |
 | eps-mappings     | —                                  | `charts/health-stack/values.yaml:104` + `values-hetzner.yaml:53` | team image on `ghcr.io/freshehr`; same explicit-tag rule as hapi (pushed) |
 | hades (jar)      | `docker/hades/Dockerfile:21` (`ARG HADES_VERSION` + `HADES_SHA256`, bumped in lockstep) | — | the real upstream pin; fetch the release's `.jar.sha256` asset |
-| hades (pushed)   | `docker/docker-compose.yml:434`    | `charts/health-stack/values.yaml:111` + `values-hetzner.yaml:56` | team image `ghcr.io/freshehr/hades`; same explicit-tag rule as hapi (pushed) |
+| hades (pushed)   | `docker/docker-compose.yml:438`    | `charts/health-stack/values.yaml:111` + `values-hetzner.yaml:56` | team image `ghcr.io/freshehr/hades`; same explicit-tag rule as hapi (pushed) |
 
 ## Hard constraints (learned the hard way — do not "simplify" these away)
 
@@ -61,7 +61,7 @@ Compose and chart MUST declare the same tag for shared components;
 - **`SPRING_CONFIG_ADDITIONAL_LOCATION: file:/app/application.yaml`** on the
   openfhir service is load-bearing: the Docker Hub image sets no WORKDIR, so
   the mounted config is silently ignored without it (symptom is a bean error,
-  not a config error). See the comment at `docker/docker-compose.yml:407`.
+  not a config error). See the comment at `docker/docker-compose.yml:411`.
 - **Postgres must stay `ehrbase/ehrbase-v2-postgres`** — EHRbase needs the
   extensions/roles that vendor image pre-provisions.
 - **Our init SQL is mounted with a `zz-` prefix** because scripts run in
@@ -69,7 +69,7 @@ Compose and chart MUST declare the same tag for shared components;
   uses the roles it creates. `keycloak` must stay the last database created: the
   healthcheck waits for it. Init scripts only run on an empty volume.
 - **The `ehrbase2` SQL repeats the vendor's `createdb.sql`** — compare them when
-  the Postgres tag changes. It exists twice, as do the configs of Unio and Idem and Unio's realm:
+  the Postgres tag changes. It exists twice, as do the configs of Unio and Idem and their two realms:
   `docker/` and `charts/health-stack/config/`, synced by hand.
 - **Unio's `operator-issuer-uri` must never be empty**: Unio then serves `/admin`
   without authentication.
@@ -83,6 +83,19 @@ Compose and chart MUST declare the same tag for shared components;
   from the Makefile, so a plain `docker compose up` always means `local`.
 - **Idem accepts reports for a CDR from one client only** (`source-client-id`), here
   `hapi-svc`. Any other client gets a 403.
+- **Two versions of Idem must never run at once** (1.1 and 1.2 for example: records written by
+  the older one can't be found by name). Hence `strategy: Recreate` in the chart, and the
+  startup probe: the first start migrates the database and answers nothing until then. Runbook
+  in `charts/health-stack/README.md`.
+- **Never log the query of a request to Idem**: a lookup has the BSN in it. In front of Idem,
+  nginx uses `log_format without_query` and `error_log … crit` (its error messages quote the
+  whole request), and the Ingress has no access log. `make verify FEDERATION=1` checks nginx's log.
+- **`public-path` of Unio (`/unio`) and Idem (`/idem`) must match** the route (nginx.conf,
+  ingress.yaml), which takes the path off, and the redirect addresses in their realm. Only
+  `/ui`, `/admin` and Unio's `/v1` are published; Idem's `/fhir` and both `/actuator` stay inside.
+- **EHRbase's openEHR `system_id` never follows the domain**: it is in every composition id and in
+  Unio's registry. On Hetzner `ehrbase_node_name` in `terraform.tfvars` keeps the old one.
+  Runbook "Changing the domain" in `charts/health-stack/README.md`.
 - **Unio calls Idem over https only**, and never sends its client secret over http.
   That is what nginx's unpublished port 8443 is for (`docker/nginx/internal.conf`, only
   loaded with `FEDERATION=1`; chart: the nginx container in the Idem pod). The registry import can't contain secrets, so `make unio-registry`
@@ -99,7 +112,7 @@ Compose and chart MUST declare the same tag for shared components;
 - **Keycloak `--import-realm` never updates an existing realm.** The realm
   JSON is duplicated in `docker/keycloak/realm-freshehr.json` AND
   `charts/health-stack/config/realm-freshehr.json.tpl` — synced BY HAND; edit
-  both. To pick up realm changes: compose = `make destroy` (volume wipe);
+  both. The same goes for `realm-unio-operators` and `realm-idem-operators`. To pick up realm changes: compose = `make destroy` (volume wipe);
   live cluster = the runbook in `charts/health-stack/README.md`
   ("Runbook: updating the realm on a LIVE cluster").
 - **The interceptor JAR is compiled against a specific HAPI FHIR library

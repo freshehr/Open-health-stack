@@ -17,7 +17,7 @@
     {
       "clientId": "unio-ui",
       "name": "Unio Admin UI",
-      "description": "Operator console SPA served at https://localhost/ui/. Public client, Authorization Code + PKCE.",
+      "description": "Operator console SPA served at https://localhost/unio/ui/. Public client, Authorization Code + PKCE.",
       "enabled": true,
       "publicClient": true,
       "protocol": "openid-connect",
@@ -26,16 +26,16 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "rootUrl": "https://localhost",
-      "baseUrl": "/ui/",
+      "baseUrl": "/unio/ui/",
       "redirectUris": [
-        "https://localhost/ui/*"
+        "https://localhost/unio/ui/*"
       ],
       "webOrigins": [
         "https://localhost"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://localhost/ui/*"
+        "post.logout.redirect.uris": "https://localhost/unio/ui/*"
       },
       "fullScopeAllowed": true,
       "defaultClientScopes": [

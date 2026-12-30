@@ -1,7 +1,7 @@
 {{- if .Values.unio.enabled }}
 {{- /*
-unio: openEHR federation gateway (/v1) and its operator console (/ui, /admin). The
-image is private, so imagePullSecrets must be set. Needs Keycloak: the console's
+unio: openEHR federation gateway (/v1) and its operator console (/ui, /admin), published
+under /unio. The image is private, so imagePullSecrets must be set. Needs Keycloak: the console's
 operators live in the unio-operators realm (see keycloak.yaml), and Unio serves
 /admin without any authentication when it has no operator issuer.
 */ -}}

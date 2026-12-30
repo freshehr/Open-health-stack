@@ -183,7 +183,7 @@ unio-registry: ## Load the CDR registry (docker/unio/registry.json) into Unio (r
 		-d client_secret=$${UNIO_REGISTRY_CLIENT_SECRET:-dev-unio-registry-client-secret} \
 		| sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'); \
 	[ -n "$$TOKEN" ] || { echo "ERROR: could not fetch a unio-operators token from Keycloak (is the stack up?)"; exit 1; }; \
-	code=$$(curl -sSk -X POST https://localhost/admin/registry/import -H "Authorization: Bearer $$TOKEN" \
+	code=$$(curl -sSk -X POST https://localhost/unio/admin/registry/import -H "Authorization: Bearer $$TOKEN" \
 		-H 'Content-Type: application/json' --data-binary @$(DOCKER_DIR)/unio/registry.json \
 		-o /dev/null -w '%{http_code}'); \
 	echo "  registry import -> HTTP $$code"; \
@@ -191,7 +191,7 @@ unio-registry: ## Load the CDR registry (docker/unio/registry.json) into Unio (r
 	community=$$(tr -d '\n' < $(DOCKER_DIR)/unio/registry.json | sed 's/.*"communities": *\[ *\({[^]]*[^ ]\) *}  *\].*/\1/'); \
 	id=$$(printf '%s' "$$community" | sed 's/.*"communityId": *"\([^"]*\)".*/\1/'); \
 	code=$$(printf '%s,"oauthClientSecret":"%s"}' "$$community" "$${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
-		| curl -sSk -X PUT "https://localhost/admin/registry/communities/$$id" -H "Authorization: Bearer $$TOKEN" \
+		| curl -sSk -X PUT "https://localhost/unio/admin/registry/communities/$$id" -H "Authorization: Bearer $$TOKEN" \
 			-H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}'); \
 	echo "  client secret of community $$id -> HTTP $$code"; \
 	case "$$code" in 2*) ;; *) echo "ERROR: could not store the client secret (HTTP $$code); without it Unio can't ask Idem"; exit 1;; esac
@@ -272,17 +272,28 @@ smoke: ## Auth matrix against the running stack: data routes must 401 bare / 200
 	[ "$$disc" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
 	printf '  %-30s %s (want 200)  %s\n' "OIDC discovery" "$$disc" "$$verdict"; \
 	if [ "$(FEDERATION)" = 1 ]; then \
-		no=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/admin/registry); \
-		clin=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/admin/registry); \
+		no=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/unio/admin/registry); \
+		clin=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/unio/admin/registry); \
 		[ "$$no" = 401 ] && [ "$$clin" = 401 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
-		printf '  %-30s bare:%s (want 401)  freshehr token:%s (want 401)  %s\n' "/admin/registry" "$$no" "$$clin" "$$verdict"; \
-		no=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/v1/definition/query/smoke); \
-		ok=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/v1/definition/query/smoke); \
+		printf '  %-30s bare:%s (want 401)  freshehr token:%s (want 401)  %s\n' "/unio/admin/registry" "$$no" "$$clin" "$$verdict"; \
+		no=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/unio/v1/definition/query/smoke); \
+		ok=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/unio/v1/definition/query/smoke); \
 		[ "$$no" = 401 ] && [ "$$ok" = 404 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
-		printf '  %-30s bare:%s (want 401)  bearer:%s (want 404, no such query)  %s\n' "/v1/definition/query" "$$no" "$$ok" "$$verdict"; \
-		ui=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/ui/); \
-		[ "$$ui" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
-		printf '  %-30s bare:%s (want 200, login page is client-side)  %s\n' "/ui/" "$$ui" "$$verdict"; \
+		printf '  %-30s bare:%s (want 401)  bearer:%s (want 404, no such query)  %s\n' "/unio/v1/definition/query" "$$no" "$$ok" "$$verdict"; \
+		no=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/idem/admin/auth/me); \
+		clin=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/idem/admin/auth/me); \
+		[ "$$no" = 401 ] && [ "$$clin" = 401 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
+		printf '  %-30s bare:%s (want 401)  freshehr token:%s (want 401)  %s\n' "/idem/admin/auth/me" "$$no" "$$clin" "$$verdict"; \
+		for r in unio/ui/ idem/ui/; do \
+			ui=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r"); \
+			[ "$$ui" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
+			printf '  %-30s bare:%s (want 200, login page is client-side)  %s\n' "/$$r" "$$ui" "$$verdict"; \
+		done; \
+		for r in idem/fhir/metadata idem/actuator/health unio/actuator/health admin/registry ui/ v1/query/aql; do \
+			no=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r"); \
+			[ "$$no" = 404 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
+			printf '  %-30s bare:%s (want 404, not published)  %s\n' "/$$r" "$$no" "$$verdict"; \
+		done; \
 	fi; \
 	exit $$fail
 

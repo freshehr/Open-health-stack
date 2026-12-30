@@ -374,6 +374,26 @@ On a stack from before this feature, run `make destroy` first (**it deletes all 
 and ehrbase2 are only created on an empty Postgres volume, and Keycloak never updates a realm it already has.
 
 <details>
+<summary>Coming from Idem 1.1 and Unio 1.2 (chart 0.5.1 or older)</summary>
+
+`make up FEDERATION=1` upgrades both, and Idem migrates its database when it starts. Unio also moved from `/ui`, `/admin`
+and `/v1` to `/unio/…`, which Keycloak has to know. Either run `make destroy` (**it deletes all data**) and start clean, or:
+
+```bash
+make up FEDERATION=1
+KC() { docker exec -i freshehr-keycloak /opt/keycloak/bin/kcadm.sh "$@"; }
+KC config credentials --server http://localhost:8080/auth --realm master --user admin --password admin
+UI=$(KC get clients -r unio-operators -q clientId=unio-ui --fields id --format csv --noquotes)
+KC update "clients/$UI" -r unio-operators -s baseUrl=/unio/ui/ -s 'redirectUris=["https://localhost/unio/ui/*"]' \
+  -s 'attributes."post.logout.redirect.uris"=https://localhost/unio/ui/*'
+docker restart freshehr-keycloak freshehr-nginx   # imports the new idem-operators realm; loads the new routes
+```
+
+There is no way back to Idem 1.1 with the migrated database.
+
+</details>
+
+<details>
 <summary>To keep the data instead</summary>
 
 With the old stack running, create the databases and add the new parts of the `freshehr` realm, then continue with
@@ -392,16 +412,18 @@ for s in ITI-83 ITI-104; do
   KC update "clients/$HAPI/optional-client-scopes/$(id client-scopes name $s)" -r freshehr -b '{}'
 done
 jq '.clients[] | select(.clientId == "unio")' docker/keycloak/realm-freshehr.json | KC create clients -r freshehr -f -
-docker restart freshehr-keycloak   # imports the new unio-operators realm
+docker restart freshehr-keycloak   # imports the new unio-operators and idem-operators realms
 ```
 
 </details>
 
 | Route | Service | Token |
 |---|---|---|
-| `/v1/query/aql` | Unio | `freshehr` realm (`make token`), passed on to each CDR |
-| `/ui/` | Unio console | log in as `admin@unio` / `admin` or `viewer@unio` / `viewer` |
-| `/admin/**` | Unio registry API | `unio-operators` realm; a `freshehr` token gets a 401 |
+| `/unio/v1/query/aql` | Unio | `freshehr` realm (`make token`), passed on to each CDR |
+| `/unio/ui/` | Unio console | log in as `admin@unio` / `admin` or `viewer@unio` / `viewer` |
+| `/unio/admin/**` | Unio registry API | `unio-operators` realm; a `freshehr` token gets a 401 |
+| `/idem/ui/` | IDEM Admin | log in as `admin@idem` / `admin` |
+| `/idem/admin/**` | IDEM Admin's API | `idem-operators` realm; a `freshehr` token gets a 401 |
 | `/ehrbase2` | second EHRbase | `freshehr` realm |
 
 Create a patient with an EHR in both CDRs, then query both by BSN:
@@ -412,7 +434,7 @@ curl -k -X POST https://localhost/fhir/Patient \
   -H 'X-OpenEhrCdr: local,ehrbase2' \
   -d '{"resourceType":"Patient","identifier":[{"system":"http://fhir.nl/fhir/NamingSystem/bsn","value":"999990020"}],"name":[{"family":"Test"}]}'
 
-curl -k -X POST https://localhost/v1/query/aql \
+curl -k -X POST https://localhost/unio/v1/query/aql \
   -H "Authorization: Bearer $(make token)" -H 'Content-Type: application/json' \
   -d "{\"q\":\"SELECT c/uid/value AS uid FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '999990020'\"}"
 ```
@@ -427,8 +449,14 @@ together with the patient's BSN, and Unio asks Idem for the EHRs that go with a 
   Unio answers 424. Without `FEDERATION=1` HAPI doesn't use Idem at all.
 - A corrected BSN reaches Idem at once. Unio remembers a lookup for a minute, so until then the old BSN still works.
 - Patients created before Idem ran are reported the first time data is stored for them. Until then Unio can't find them.
-- Idem has no public route. HAPI calls it inside the compose network. Unio only accepts https, so nginx has a second,
-  unpublished port for it, `https://nginx:8443`, with a certificate that `make certs` creates and only Unio trusts.
+- Idem's FHIR API has no public route, only IDEM Admin has. HAPI calls it inside the compose network. Unio only accepts
+  https, so nginx has a second, unpublished port for it, `https://nginx:8443`, with a certificate that `make certs` creates
+  and only Unio trusts.
+- nginx logs the requests to Idem without their query, because a lookup has the BSN in it.
+
+**IDEM Admin** shows and changes every patient record, so its admins have a Keycloak realm of their own. Search for a BSN or
+another identifier there: HAPI reports no names to Idem, so searching by name only finds patients entered in IDEM Admin
+itself.
 
 ### Layer 2 — Kubernetes (Helm chart)
 
@@ -511,6 +539,9 @@ letsencrypt_email = "you@example.com"
 admin_ssh_cidrs   = ["<your.ip>/32"]    # curl ifconfig.me — also opens the k8s API :6443
 ```
 
+> **Changing `domain` later** needs preparation: see the runbook in the
+> [chart README](charts/health-stack/README.md#runbook-changing-the-domain).
+
 > `admin_ssh_cidrs` gates **both** SSH and the Kubernetes API. If your IP changes,
 > `kubectl` and `terraform apply` start timing out — update it and re-apply (a ~10 s
 > in-place firewall change).
@@ -590,7 +621,7 @@ TOKEN=$(curl -sX POST https://$D/auth/realms/freshehr/protocol/openid-connect/to
 ```bash
 kubectl get pods -n health-stack        # Running: postgres, ehrbase, openfhir, hades, hapi ×2, keycloak, oauth2-proxy
 kubectl get certificate -n health-stack # READY=True once Let's Encrypt has issued
-kubectl get ingress -n health-stack     # FIVE: health-stack, -ehrbase, -openfhir, -terminology, -auth
+kubectl get ingress -n health-stack     # SEVEN: health-stack, -ehrbase, -openfhir, -terminology, -auth, -unio, -idem
 ```
 
 **Public endpoints** — every route below is served through the ingress over HTTPS.
@@ -639,7 +670,8 @@ curl -sS -o /dev/null -w 'terminology no-auth %{http_code} (expect 302)\n' https
 > and add failure modes for no security gain (mirrors the compose nginx split).
 >
 > Because `auth-url` is an **Ingress-level** annotation (not per-path), routes with
-> different auth requirements need different Ingress objects. The chart renders five:
+> different auth requirements need different Ingress objects. The chart renders five,
+> and two more for federation:
 >
 > | Ingress | Path | Backend | Edge auth |
 > |---|---|---|---|
@@ -648,6 +680,8 @@ curl -sS -o /dev/null -w 'terminology no-auth %{http_code} (expect 302)\n' https
 > | `health-stack-openfhir` | `/openfhir` | openFHIR | ❌ (native validation, per-scope) + rewrite |
 > | `health-stack-terminology` | `/terminology` | hades | ✅ Bearer via oauth2-proxy + rewrite |
 > | `health-stack-auth` | `/auth`, `/oauth2` | Keycloak / oauth2-proxy | public |
+> | `health-stack-unio` | `/unio/v1`, `/unio/ui`, `/unio/admin` | Unio | ❌ (native validation) + rewrite |
+> | `health-stack-idem` | `/idem/ui`, `/idem/admin` | IDEM Admin | ❌ (native validation) + rewrite |
 >
 > **Why HAPI needs edge auth at all:** it doesn't authenticate on its own.
 > An unauthenticated `/fhir` accepts `POST`/`PUT`/`DELETE` on every resource type, and
@@ -931,10 +965,12 @@ Two kinds of claims appear in this README: **verified** = actually run and obser
   `helm upgrade`s via `terraform apply`). For hades: the image build, the
   first-boot fhir.db bootstrap, and `$lookup`/`$expand` against a running
   container (standalone, direct port). For [federation](#federation): the compose
-  stack with Idem, including the console login and an Idem outage.
+  stack with Idem, including the login to both consoles, an Idem outage and the upgrade
+  from Idem 1.1 and Unio 1.2; and on minikube the same upgrade of Idem with the
+  chart, and the routes of Unio and IDEM Admin through ingress-nginx.
 - **Authored only:** federation on Hetzner, the CI image-build workflow (never run in CI; currently
   disabled), the complete Helm chart on kind/minikube (only installed there
-  without openFHIR, hades and the ingress, to test turning federation on), the hades `/terminology` edge
+  without openFHIR, hades and EHRbase, to test federation), the hades `/terminology` edge
   route + chart objects (rendered, not deployed), the SNOMED/LOINC import
   paths (`make hades-snomed`, the k8s Job runbook — no licensed release to
   test with), and one caveat observed standalone: hades' CapabilityStatement

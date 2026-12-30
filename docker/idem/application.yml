@@ -22,6 +22,16 @@ idem:
     # Every caller needs a token of the freshehr realm with the scope of what it
     # does: ITI-83 (look up) or ITI-104 (report).
     inbound-mode: jwt
+  # IDEM Admin at /idem/ui/. An admin sees and can change every patient record.
+  console:
+    enabled: true
+    # The address the browser uses (the realm's frontendUrl); the signing keys come
+    # over the internal network, where https://localhost is not reachable.
+    issuer-uri: https://localhost/auth/realms/idem-operators
+    jwk-set-uri: http://keycloak:8080/auth/realms/idem-operators/protocol/openid-connect/certs
+    # nginx publishes the UI under this path and takes it off (../nginx/nginx.conf).
+    # The idem-ui client in ../keycloak/realm-idem-operators.json has it as well.
+    public-path: /idem
   # An identifier of any other system is stored, but never returned.
   domains:
     - system: http://fhir.nl/fhir/NamingSystem/bsn

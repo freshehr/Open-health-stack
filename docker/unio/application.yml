@@ -20,6 +20,9 @@ spring:
           issuer-uri: ${OIDC_ISSUER_URI}
 
 unio:
+  # nginx publishes Unio under this path and takes it off (../nginx/nginx.conf).
+  # The unio-ui client in ../keycloak/realm-unio-operators.json has it as well.
+  public-path: /unio
   federation:
     id: freshehr
     name: freshEHR federation

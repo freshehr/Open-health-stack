@@ -1,5 +1,6 @@
 # Idem, the central PIX manager (idem.enabled=true). Mirrors docker/idem/application.yml.
-# __DOMAIN__ comes from ingress.host; the database login comes from the Idem Secret.
+# __DOMAIN__ comes from ingress.host and __CONSOLE__ from idem.console.enabled; the
+# database login comes from the Idem Secret.
 # HAPI's openFHIR interceptor reports every EHR here (ITI-104), and both HAPI and
 # Unio look them up (ITI-83).
 
@@ -22,6 +23,17 @@ idem:
     # Every caller needs a token of the freshehr realm with the scope of what it
     # does: ITI-83 (look up) or ITI-104 (report).
     inbound-mode: jwt
+  # IDEM Admin at /idem/ui/. An admin sees and can change every patient record.
+  console:
+    enabled: __CONSOLE__
+    # The signing keys come from the in-cluster Service, so validating them needs no
+    # trip through the load balancer.
+    issuer-uri: https://__DOMAIN__/auth/realms/idem-operators
+    jwk-set-uri: http://keycloak:8080/auth/realms/idem-operators/protocol/openid-connect/certs
+    # The Ingress publishes the UI under this path and takes it off
+    # (templates/ingress.yaml). The idem-ui client in realm-idem-operators.json.tpl has
+    # it as well.
+    public-path: /idem
   # An identifier of any other system is stored, but never returned.
   domains:
     - system: http://fhir.nl/fhir/NamingSystem/bsn
