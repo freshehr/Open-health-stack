@@ -1,0 +1,44 @@
+# Idem, the central PIX manager: which EHR a patient has in each CDR (FEDERATION=1).
+# HAPI's openFHIR interceptor reports every EHR here (ITI-104), and both HAPI and
+# Unio look them up (ITI-83). Merged over the defaults in the image, which picks up
+# /app/config/application.yml by itself.
+
+spring:
+  datasource:
+    # EHRbase and the others share this Postgres, which allows 100 connections.
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER_URI}
+
+idem:
+  # Where Unio finds it: nginx's internal https port (../nginx/internal.conf).
+  base-url: https://nginx:8443/fhir
+  security:
+    # Every caller needs a token of the freshehr realm with the scope of what it
+    # does: ITI-83 (look up) or ITI-104 (report).
+    inbound-mode: jwt
+  # An identifier of any other system is stored, but never returned.
+  domains:
+    - system: http://fhir.nl/fhir/NamingSystem/bsn
+      name: BSN
+      trusted: true
+      one-per-person: true
+    # interceptor.pix.patient-id-system in ../hapi/application.yml
+    - system: http://hapi:8080/fhir/Patient
+      name: HAPI Patient id
+      trusted: true
+    # One per CDR: <baseUrl>/openehr/ehr-id with the baseUrl of ../hapi/cdrs.yml,
+    # which is <baseUrl>/ehr-id with the one of ../unio/registry.json. All three
+    # must agree, or Unio reports the patient as having no EHR there.
+    # Only source-client-id may report EHRs of a CDR; anyone else gets a 403.
+    - system: http://ehrbase:8080/ehrbase/rest/openehr/ehr-id
+      name: EHRbase
+      source-client-id: hapi-svc
+    - system: http://ehrbase2:8080/ehrbase2/rest/openehr/ehr-id
+      name: EHRbase 2
+      source-client-id: hapi-svc

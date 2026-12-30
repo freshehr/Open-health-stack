@@ -75,5 +75,22 @@ interceptor:
   # CDR connection registry (EHRbase). See cdrs.yml.
   cdrs-config-file: /etc/cdrs.yml
 
+  # Where the EHR a patient has in each CDR is kept. `local`: on the Patient in
+  # HAPI only. `pixm` (FEDERATION=1, set by the Makefile): in Idem, so that Unio
+  # can find them too; HAPI then can't create patients or store openEHR data
+  # while Idem is down. Every CDR in cdrs.yml needs a domain in
+  # ../idem/application.yml.
+  pix:
+    mode: ${INTERCEPTOR_PIX_MODE:local}
+    base-url: http://idem:8080/fhir
+    patient-id-system: http://hapi:8080/fhir/Patient
+    reported-identifier-systems:
+      - http://fhir.nl/fhir/NamingSystem/bsn
+    oauth2:
+      token-url: ${KC_TOKEN_URL:http://keycloak:8080/auth/realms/freshehr/protocol/openid-connect/token}
+      client-id: ${KC_HAPI_SVC_ID:hapi-svc}
+      client-secret: ${KC_HAPI_SVC_SECRET:dev-hapi-svc-secret}
+      scope: ITI-83 ITI-104
+
   ips:
     template-id: International Patient Summary

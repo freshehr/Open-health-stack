@@ -37,8 +37,17 @@ docker/docker-compose.yml keycloak service):
 {{- $realm := .Files.Get "config/realm-freshehr.json.tpl"
      | replace "__KC_API_CLIENT_SECRET__" (required "secrets.values.keycloak.API_CLIENT_SECRET is required" $v.keycloak.API_CLIENT_SECRET)
      | replace "__KC_HAPI_SVC_SECRET__" (required "secrets.values.keycloak.HAPI_SVC_SECRET is required" $v.keycloak.HAPI_SVC_SECRET)
+     | replace "__KC_UNIO_CLIENT_SECRET__" (required "secrets.values.keycloak.UNIO_CLIENT_SECRET is required" $v.keycloak.UNIO_CLIENT_SECRET)
      | replace "__OAUTH2_PROXY_CLIENT_SECRET__" (required "secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET is required" $v.keycloak.OAUTH2_PROXY_CLIENT_SECRET)
      | replace "__DOMAIN__" .Values.ingress.host -}}
+{{- /* The Unio console's operators. Empty when Unio is off, which leaves the checksum below as it was. */ -}}
+{{- $unioRealm := "" -}}
+{{- if .Values.unio.enabled -}}
+{{- $unioRealm = .Files.Get "config/realm-unio-operators.json.tpl"
+     | replace "__UNIO_ADMIN_PASSWORD__" (required "secrets.values.unio.ADMIN_PASSWORD is required" $v.unio.ADMIN_PASSWORD)
+     | replace "__UNIO_REGISTRY_CLIENT_SECRET__" (required "secrets.values.unio.REGISTRY_CLIENT_SECRET is required" $v.unio.REGISTRY_CLIENT_SECRET)
+     | replace "__DOMAIN__" .Values.ingress.host -}}
+{{- end -}}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -49,6 +58,10 @@ type: Opaque
 stringData:
   realm-freshehr.json: |-
 {{ $realm | indent 4 }}
+  {{- with $unioRealm }}
+  realm-unio-operators.json: |-
+{{ . | indent 4 }}
+  {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -68,7 +81,7 @@ spec:
       annotations:
         # Roll the pod when the realm import changes (realm content, client
         # secrets or domain) — mirrors configChecksum for the config files.
-        checksum/realm: {{ $realm | sha256sum }}
+        checksum/realm: {{ print $realm $unioRealm | sha256sum }}
     spec:
       {{- include "health-stack.scheduling" . | nindent 6 }}
       initContainers:

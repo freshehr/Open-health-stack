@@ -93,7 +93,7 @@ images:
     # Explicit release tag (not `latest`): produced by CI's type=semver on the
     # matching `v0.4.0` git tag. Keep in step with Chart.yaml version and publish
     # the tag before `terraform apply`, else the pod pulls a nonexistent image.
-    tag: "0.4.5"
+    tag: "0.5.0"
     pullPolicy: IfNotPresent
   # Data-only image: the EPS FHIRConnect mappings + OPT, copied into the openFHIR
   # pod by an initContainer (built from docker/openfhir/bootstrap.Dockerfile).
@@ -101,15 +101,16 @@ images:
   # the repository it points at is the EPS bundle.
   ipsMappings:
     repository: ghcr.io/freshehrteam/fhirconnect-eps-mappings
-    tag: "0.4.5"
+    tag: "0.5.0"
     pullPolicy: IfNotPresent
   # hades FHIR terminology server (built from docker/hades/Dockerfile — the
   # upstream JAR version is pinned by that Dockerfile's ARG HADES_VERSION; this
   # tag is the team's release tag, same IMAGE_TAG= rule as the other images).
   hades:
     repository: ghcr.io/freshehrteam/hades
-    tag: "0.4.5"
+    tag: "0.5.0"
     pullPolicy: IfNotPresent
+# Needed for the private Unio and Idem images, e.g. [{ name: ghcr-pull }].
 imagePullSecrets: []
 
 # ── Secrets ──────────────────────────────────────────────────────────────────
@@ -146,7 +147,7 @@ secrets:
       OPENFHIR_DB_PASS: openfhir
     # Keycloak + oauth2-proxy credentials. Placeholders for dev (secrets.create=true)
     # ONLY — Terraform overrides every one of these with generated values on Hetzner.
-    # The three client secrets are substituted into the realm import
+    # The four client secrets are substituted into the realm import
     # (config/realm-freshehr.json.tpl) AND handed to their consumers, so realm and
     # consumers always agree.
     keycloak:
@@ -157,8 +158,27 @@ secrets:
       API_CLIENT_SECRET: dev-api-client-secret
       HAPI_SVC_SECRET: dev-hapi-svc-secret
       OAUTH2_PROXY_CLIENT_SECRET: dev-oauth2-proxy-secret
+      # Unio looks patients up in Idem with this client. In the realm even without
+      # Unio, because an existing realm is never updated.
+      UNIO_CLIENT_SECRET: dev-unio-client-secret
       # Must be exactly 16, 24 or 32 bytes (oauth2-proxy cookie encryption).
       OAUTH2_PROXY_COOKIE_SECRET: 0123456789abcdef0123456789abcdef
+    # Only used when unio.enabled=true.
+    unio:
+      UNIO_DB_USER: unio
+      UNIO_DB_PASS: unio
+      # Encrypts the CDR credentials in Unio's registry. Losing it means entering
+      # every one of them again.
+      UNIO_REGISTRY_SECRET_KEY: dev-unio-registry-secret-key
+      UNIO_REF_HASH_SECRET: dev-unio-ref-hash-secret
+      # Substituted into the unio-operators realm: console login `admin@unio`, and
+      # the unio-registry client that loads the CDR registry.
+      ADMIN_PASSWORD: admin
+      REGISTRY_CLIENT_SECRET: dev-unio-registry-client-secret
+    # Only used when idem.enabled=true.
+    idem:
+      IDEM_POSTGRES_USER: idem
+      IDEM_POSTGRES_PASSWORD: idem
 
 # The Secret name each workload references. Override only if you pre-create
 # Secrets under different names.
@@ -170,6 +190,8 @@ secretNames:
   openfhirLicense: openfhir-license
   keycloak: keycloak-secret
   oauth2Proxy: oauth2-proxy-secret
+  unio: unio-secret
+  idem: idem-secret
 
 # Shared Postgres image used by the wait-for-postgres initContainers.
 initPostgresImage: postgres:16-alpine
@@ -245,6 +267,146 @@ ehrbase:
   service:
     type: ClusterIP
     port: 8080
+
+# ── Second EHRbase (federation) ──────────────────────────────────────────────
+# A second CDR, so that Unio has something to federate with. Uses
+# everything under `ehrbase` above (image included), with its own database and
+# the context path /ehrbase2. See "Federation" in the chart README.
+ehrbase2:
+  enabled: false
+  # openEHR system_id; must differ from the first EHRbase's SERVER_NODENAME.
+  # Empty = ehrbase2.<ingress.host>.
+  nodeName: ""
+
+# ── Unio (openEHR federation gateway + console) ──────────────────────────────
+# The image is private: set imagePullSecrets when enabling this. Needs idem.enabled.
+unio:
+  enabled: false
+  replicas: 1
+  image:
+    repository: ghcr.io/syntaric/unio
+    # Must match the compose tag (docker/docker-compose.yml).
+    tag: 1.2.0
+    pullPolicy: IfNotPresent
+  resources: {}
+  readiness:
+    path: /actuator/health
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    failureThreshold: 30
+  liveness:
+    path: /actuator/health
+    initialDelaySeconds: 60
+    periodSeconds: 20
+  service:
+    type: ClusterIP
+    port: 8080
+  # Tools for setting up and demonstrating, for fictional patients only. Unio gets
+  # this block as it is, hence the kebab-case names.
+  diagnostics:
+    # The console shows every /v1 request and answer, and those to and from the CDRs.
+    # This stores patient data unmasked, for 24h. Starting Unio with it off deletes
+    # everything stored.
+    payload-capture: false
+    # The playground: run and explain queries, and look a patient up.
+    query-tools: false
+    # Lets an admin make a CDR look slow or broken for a while. It changes the
+    # answers every client gets.
+    fault-simulation: false
+    # Users with only the role unio-user may use the first two as well.
+    viewer-access: false
+    # What the playground offers to start from. The same as in
+    # docker/unio/application.yml; the patient is the one that the repo README creates.
+    # Only here: Helm replaces a list as a whole.
+    example-queries:
+      - title: Problems
+        q: >-
+          SELECT d/data[at0001]/items[at0002]/value/value AS problem,
+          d/data[at0001]/items[at0077]/value/value AS onset
+          FROM EHR e CONTAINS COMPOSITION c
+          CONTAINS EVALUATION d[openEHR-EHR-EVALUATION.problem_diagnosis.v1]
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Allergies
+        q: >-
+          SELECT a/data[at0001]/items[at0002]/value/value AS substance,
+          a/data[at0001]/items[at0101]/value/value AS criticality
+          FROM EHR e CONTAINS COMPOSITION c
+          CONTAINS EVALUATION a[openEHR-EHR-EVALUATION.adverse_reaction_risk.v2]
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Procedures
+        q: >-
+          SELECT p/description[at0001]/items[at0002]/value/value AS procedure
+          FROM EHR e CONTAINS COMPOSITION c
+          CONTAINS ACTION p[openEHR-EHR-ACTION.procedure.v1]
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Latest documents
+        q: >-
+          SELECT c/uid/value AS composition_id, c/name/value AS document,
+          c/context/start_time/value AS recorded
+          FROM EHR e CONTAINS COMPOSITION c
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+          ORDER BY c/context/start_time/value DESC LIMIT 20
+        parameters:
+          patient: "999990020"
+      - title: Which CDR each document is from
+        q: >-
+          SELECT p/id AS endpoint_id, p/organisation AS organisation, c/uid/value AS composition_id
+          FROM ENDPOINT p [ "ehrbase", "ehrbase2" ]
+          CONTAINS EHR e CONTAINS COMPOSITION c
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Number of documents in one CDR
+        q: >-
+          SELECT COUNT(c/uid/value) AS document_count
+          FROM ENDPOINT [ "ehrbase" ]
+          CONTAINS EHR e CONTAINS COMPOSITION c
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+      - title: Refused, because it counts over several CDRs
+        q: >-
+          SELECT COUNT(c/uid/value) AS document_count
+          FROM EHR e CONTAINS COMPOSITION c
+          WHERE e/ehr_status/subject/external_ref/id/value = $patient
+        parameters:
+          patient: "999990020"
+
+# ── Idem (PIX manager: which EHR a patient has in each CDR) ──────────────────
+# HAPI reports to it and Unio looks patients up in it. The image is private: set
+# imagePullSecrets. Needs cert-manager in the cluster, for its https port.
+# While enabled, HAPI can't create patients or store openEHR data when Idem is down.
+idem:
+  enabled: false
+  replicas: 1
+  image:
+    repository: ghcr.io/syntaric/idem
+    # Must match the compose tag (docker/docker-compose.yml).
+    tag: 1.1.0
+    pullPolicy: IfNotPresent
+  # The container that provides the https port.
+  httpsImage:
+    repository: nginx
+    # Must match the compose tag (docker/docker-compose.yml).
+    tag: 1.31-alpine
+    pullPolicy: IfNotPresent
+  resources: {}
+  readiness:
+    path: /actuator/health
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    failureThreshold: 30
+  liveness:
+    # Without the database, or a long Postgres restart would restart Idem too.
+    path: /actuator/health/liveness
+    initialDelaySeconds: 60
+    periodSeconds: 20
 
 # ── openFHIR engine ──────────────────────────────────────────────────────────
 openfhir:

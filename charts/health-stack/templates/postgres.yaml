@@ -57,10 +57,30 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            # Scripts run in alphabetical order and the image's own is
+            # `createdb.sql`, hence the zz- prefix: ehrbase2 uses its roles.
             - name: init
-              mountPath: /docker-entrypoint-initdb.d/02-tenants.sql
+              mountPath: /docker-entrypoint-initdb.d/zz-tenants.sql
               subPath: init-db.sql
               readOnly: true
+            {{- if .Values.unio.enabled }}
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d/zz-unio.sql
+              subPath: init-db-unio.sql
+              readOnly: true
+            {{- end }}
+            {{- if .Values.idem.enabled }}
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d/zz-idem.sql
+              subPath: init-db-idem.sql
+              readOnly: true
+            {{- end }}
+            {{- if .Values.ehrbase2.enabled }}
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d/zz-ehrbase2.sql
+              subPath: init-db-ehrbase2.sql
+              readOnly: true
+            {{- end }}
           readinessProbe:
             exec:
               command: ["sh", "-c", "pg_isready -U $POSTGRES_USER"]

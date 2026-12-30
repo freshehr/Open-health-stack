@@ -35,6 +35,13 @@
 
   Routes: /fhir → HAPI (edge OAuth via oauth2-proxy) · /ehrbase → EHRbase (native
   OAuth2) · /openfhir → openFHIR (native OAuth2, per-API scopes) · /auth → Keycloak
+{{- if .Values.ehrbase2.enabled }} · /ehrbase2 → second EHRbase{{ end }}
+{{- if .Values.unio.enabled }}
+  /v1 → Unio federated queries · /ui → Unio console (user admin@unio)
+
+  Idem (patient lookup for Unio) is only reachable inside the cluster.
+  Unio has no CDRs until its registry is loaded: see "Federation" in the chart README.
+{{- end }}
 
   One-time per fresh CDR (both authenticated; see the repo README):
     1. Upload the EPS operational template to EHRbase, or composition writes

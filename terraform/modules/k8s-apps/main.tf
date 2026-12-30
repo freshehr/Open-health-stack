@@ -81,12 +81,42 @@ variable "kc_hapi_svc_secret" {
   type      = string
   sensitive = true
 }
+variable "kc_unio_client_secret" {
+  type      = string
+  sensitive = true
+}
 variable "oauth2_proxy_client_secret" {
   type      = string
   sensitive = true
 }
 # Must be exactly 16, 24 or 32 bytes (oauth2-proxy cookie encryption).
 variable "oauth2_proxy_cookie_secret" {
+  type      = string
+  sensitive = true
+}
+# Unio (federation gateway); only used by the chart when unio.enabled=true.
+variable "unio_db_password" {
+  type      = string
+  sensitive = true
+}
+variable "unio_registry_secret_key" {
+  type      = string
+  sensitive = true
+}
+variable "unio_ref_hash_secret" {
+  type      = string
+  sensitive = true
+}
+variable "unio_admin_password" {
+  type      = string
+  sensitive = true
+}
+variable "unio_registry_client_secret" {
+  type      = string
+  sensitive = true
+}
+# Idem (PIX manager); only used by the chart when idem.enabled=true.
+variable "idem_db_password" {
   type      = string
   sensitive = true
 }
@@ -211,6 +241,8 @@ resource "helm_release" "health_stack" {
   namespace        = "health-stack"
   create_namespace = true
   chart            = var.chart_path
+  # Default 300 s. The Java services restart one after another and share few CPUs.
+  timeout = 900
 
   # Environment defaults (storage class, sizing, image tags).
   values = [file(var.chart_values_file)]
@@ -264,7 +296,7 @@ resource "helm_release" "health_stack" {
 
   # Keycloak + oauth2-proxy credentials. values-hetzner.yaml blanks these (the
   # chart's `required` guards fail a bare render), so they MUST come from here.
-  # The three client secrets are substituted into the realm import and handed to
+  # The four client secrets are substituted into the realm import and handed to
   # their consumers by the chart.
   set {
     name  = "secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_USERNAME"
@@ -287,12 +319,42 @@ resource "helm_release" "health_stack" {
     value = var.kc_hapi_svc_secret
   }
   set_sensitive {
+    name  = "secrets.values.keycloak.UNIO_CLIENT_SECRET"
+    value = var.kc_unio_client_secret
+  }
+  set_sensitive {
     name  = "secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET"
     value = var.oauth2_proxy_client_secret
   }
   set_sensitive {
     name  = "secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET"
     value = var.oauth2_proxy_cookie_secret
+  }
+  # Unio (rendered only when unio.enabled=true in the values file).
+  set_sensitive {
+    name  = "secrets.values.unio.UNIO_DB_PASS"
+    value = var.unio_db_password
+  }
+  set_sensitive {
+    name  = "secrets.values.unio.UNIO_REGISTRY_SECRET_KEY"
+    value = var.unio_registry_secret_key
+  }
+  set_sensitive {
+    name  = "secrets.values.unio.UNIO_REF_HASH_SECRET"
+    value = var.unio_ref_hash_secret
+  }
+  set_sensitive {
+    name  = "secrets.values.unio.ADMIN_PASSWORD"
+    value = var.unio_admin_password
+  }
+  set_sensitive {
+    name  = "secrets.values.unio.REGISTRY_CLIENT_SECRET"
+    value = var.unio_registry_client_secret
+  }
+  # Idem (rendered only when idem.enabled=true in the values file).
+  set_sensitive {
+    name  = "secrets.values.idem.IDEM_POSTGRES_PASSWORD"
+    value = var.idem_db_password
   }
 
   # Terraform-owned overrides: real domain + issuer email.

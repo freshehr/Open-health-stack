@@ -17,11 +17,22 @@ IMAGE_TAG ?= latest
 
 # Extra args for `docker compose`.
 PROFILE ?=
+# FEDERATION=1 adds Unio (federation gateway + console), Idem (PIX manager) and
+# ehrbase2 (a second CDR) to the stack. Pass it to up, wait, template, smoke,
+# verify and versions alike. The Unio and Idem images are private: `docker login
+# ghcr.io` first.
+FEDERATION ?=
+export FEDERATION
+# Where HAPI keeps the EHR a patient has in each CDR: in Idem when it runs.
+export INTERCEPTOR_PIX_MODE := $(if $(filter 1,$(FEDERATION)),pixm,local)
+# nginx's https port for Unio, or nothing.
+export NGINX_INTERNAL_CONF := $(if $(filter 1,$(FEDERATION)),internal.conf,internal-off.conf)
+FEDERATION_PROFILE := --profile federation
 # An explicit -f disables compose's automatic override merging, so include the
 # dev override ourselves when it exists (rename it to .disabled to run
 # prod-like — same contract as running `docker compose` from docker/ directly).
 OVERRIDE := $(wildcard $(DOCKER_DIR)/docker-compose.override.yml)
-COMPOSE := docker compose -f $(DOCKER_DIR)/docker-compose.yml $(if $(OVERRIDE),-f $(OVERRIDE)) $(PROFILE)
+COMPOSE := docker compose -f $(DOCKER_DIR)/docker-compose.yml $(if $(OVERRIDE),-f $(OVERRIDE)) $(if $(filter 1,$(FEDERATION)),$(FEDERATION_PROFILE)) $(PROFILE)
 
 .DEFAULT_GOAL := help
 
@@ -32,8 +43,7 @@ env: ## Create docker/.env from .env.example if missing
 	@test -f $(DOCKER_DIR)/.env || (cp .env.example $(DOCKER_DIR)/.env && echo "Created $(DOCKER_DIR)/.env — edit it before `make up`.")
 
 .PHONY: certs
-certs: ## Generate self-signed dev TLS certs for the compose nginx
-	@mkdir -p $(DOCKER_DIR)/nginx/certs
+certs: $(if $(filter 1,$(FEDERATION)),internal-certs) ## Generate self-signed dev TLS certs for the compose nginx
 	openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
 		-keyout $(DOCKER_DIR)/nginx/certs/tls.key \
 		-out    $(DOCKER_DIR)/nginx/certs/tls.crt \
@@ -41,21 +51,44 @@ certs: ## Generate self-signed dev TLS certs for the compose nginx
 		-addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
 	@echo "Wrote $(DOCKER_DIR)/nginx/certs/tls.{crt,key}"
 
+# With FEDERATION=1: the certificate of nginx's internal https port, and the trust
+# store that makes Unio accept it. Only made when missing: a new certificate would
+# leave a running Unio with the wrong trust store. The trust store needs keytool,
+# which the Unio image has.
+INTERNAL_CERTS := $(DOCKER_DIR)/nginx/certs
+UNIO_IMAGE = $(shell sed -n 's/^ *image: *\(ghcr.io\/syntaric\/unio:[^ ]*\).*/\1/p' $(DOCKER_DIR)/docker-compose.yml)
+
+.PHONY: internal-certs
+internal-certs: $(INTERNAL_CERTS)/internal.crt $(INTERNAL_CERTS)/internal-trust.p12
+
+$(INTERNAL_CERTS)/internal.crt:
+	@mkdir -p $(INTERNAL_CERTS)
+	openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+		-keyout $(INTERNAL_CERTS)/internal.key -out $@ \
+		-subj "/CN=nginx" -addext "subjectAltName=DNS:nginx"
+
+$(INTERNAL_CERTS)/internal-trust.p12: $(INTERNAL_CERTS)/internal.crt
+	@rm -f $@
+	docker run --rm --network none --user "$$(id -u):$$(id -g)" -v "$(abspath $(INTERNAL_CERTS)):/certs" \
+		--entrypoint keytool $(UNIO_IMAGE) -importcert -noprompt -alias nginx \
+		-file /certs/internal.crt -keystore /certs/internal-trust.p12 -storetype PKCS12 -storepass changeit
+
 .PHONY: build
 build: ## Build the custom images: hapi (fetches the interceptor JAR) + hades (fetches the upstream JAR)
 	$(COMPOSE) build hapi hades
 
 .PHONY: up
-up: env certs ## Bring up the whole compose stack (8 services)
+up: env certs ## Bring up the whole compose stack (8 services; FEDERATION=1 adds Unio, Idem + a second EHRbase)
 	$(COMPOSE) up -d
 
 .PHONY: down
 down: ## Stop the compose stack (keeps volumes)
-	$(COMPOSE) down
+	@# Always with the federation profile, or its containers would be left running.
+	$(COMPOSE) $(FEDERATION_PROFILE) down
 
 .PHONY: destroy
 destroy: ## Stop the compose stack AND delete volumes (data loss)
-	$(COMPOSE) down -v
+	$(COMPOSE) $(FEDERATION_PROFILE) down -v
 
 .PHONY: ps
 ps: ## Show compose service status
@@ -118,21 +151,50 @@ template: ## Upload every operational template (OPT) in the bootstrap dir into E
 	@# EHRbase runs as an OAuth2 resource server (SECURITY_AUTHTYPE=OAUTH).
 	@TOKEN=$$($(MAKE) --no-print-directory token); \
 	[ -n "$$TOKEN" ] || { echo "ERROR: could not fetch a token from Keycloak (is the stack up?)"; exit 1; }; \
-	found=0; \
-	for opt in "$(DOCKER_DIR)"/openfhir/bootstrap/*.opt; do \
-		[ -e "$$opt" ] || continue; \
-		found=1; \
-		printf '  %s -> HTTP ' "$$(basename "$$opt")"; \
-		curl -sSk -H "Authorization: Bearer $$TOKEN" \
-			-X POST https://localhost/ehrbase/rest/openehr/v1/definition/template/adl1.4 \
-			-H 'Content-Type: application/xml' -H 'Accept: application/xml' \
-			--data-binary @"$$opt" \
-			-o /dev/null -w '%{http_code}\n'; \
-	done; \
-	[ "$$found" = 1 ] || echo "  (no *.opt in $(DOCKER_DIR)/openfhir/bootstrap)"; \
-	echo "  templates in EHRbase:"; curl -sSk -H "Authorization: Bearer $$TOKEN" \
-		-H 'Accept: application/json' \
-		https://localhost/ehrbase/rest/openehr/v1/definition/template/adl1.4
+	for cdr in ehrbase $(if $(filter 1,$(FEDERATION)),ehrbase2); do \
+		found=0; \
+		for opt in "$(DOCKER_DIR)"/openfhir/bootstrap/*.opt; do \
+			[ -e "$$opt" ] || continue; \
+			found=1; \
+			printf '  %s -> %s HTTP ' "$$(basename "$$opt")" "$$cdr"; \
+			curl -sSk -H "Authorization: Bearer $$TOKEN" \
+				-X POST "https://localhost/$$cdr/rest/openehr/v1/definition/template/adl1.4" \
+				-H 'Content-Type: application/xml' -H 'Accept: application/xml' \
+				--data-binary @"$$opt" \
+				-o /dev/null -w '%{http_code}\n'; \
+		done; \
+		[ "$$found" = 1 ] || echo "  (no *.opt in $(DOCKER_DIR)/openfhir/bootstrap)"; \
+		echo "  templates in $$cdr:"; curl -sSk -H "Authorization: Bearer $$TOKEN" \
+			-H 'Accept: application/json' \
+			"https://localhost/$$cdr/rest/openehr/v1/definition/template/adl1.4"; \
+		echo; \
+	done
+
+.PHONY: unio-registry
+unio-registry: ## Load the CDR registry (docker/unio/registry.json) into Unio (required once per fresh stack with FEDERATION=1)
+	@# Idempotent: the import updates or creates rows and never deletes any, so
+	@# sources added by hand in the console survive.
+	@#
+	@# An import can't contain secrets, so the one that Unio asks Idem with is
+	@# stored by a second call. That call replaces the whole community, hence the
+	@# sed: it takes the one community in the file.
+	@TOKEN=$$(curl -sS -X POST http://localhost:8081/auth/realms/unio-operators/protocol/openid-connect/token \
+		-d grant_type=client_credentials -d client_id=unio-registry \
+		-d client_secret=$${UNIO_REGISTRY_CLIENT_SECRET:-dev-unio-registry-client-secret} \
+		| sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'); \
+	[ -n "$$TOKEN" ] || { echo "ERROR: could not fetch a unio-operators token from Keycloak (is the stack up?)"; exit 1; }; \
+	code=$$(curl -sSk -X POST https://localhost/admin/registry/import -H "Authorization: Bearer $$TOKEN" \
+		-H 'Content-Type: application/json' --data-binary @$(DOCKER_DIR)/unio/registry.json \
+		-o /dev/null -w '%{http_code}'); \
+	echo "  registry import -> HTTP $$code"; \
+	case "$$code" in 2*) ;; *) echo "ERROR: registry import failed (HTTP $$code) — is Unio running (make up FEDERATION=1)?"; exit 1;; esac; \
+	community=$$(tr -d '\n' < $(DOCKER_DIR)/unio/registry.json | sed 's/.*"communities": *\[ *\({[^]]*[^ ]\) *}  *\].*/\1/'); \
+	id=$$(printf '%s' "$$community" | sed 's/.*"communityId": *"\([^"]*\)".*/\1/'); \
+	code=$$(printf '%s,"oauthClientSecret":"%s"}' "$$community" "$${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
+		| curl -sSk -X PUT "https://localhost/admin/registry/communities/$$id" -H "Authorization: Bearer $$TOKEN" \
+			-H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}'); \
+	echo "  client secret of community $$id -> HTTP $$code"; \
+	case "$$code" in 2*) ;; *) echo "ERROR: could not store the client secret (HTTP $$code); without it Unio can't ask Idem"; exit 1;; esac
 
 .PHONY: bootstrap
 bootstrap: ## Make openFHIR re-scan its bootstrap dir (no restart needed)
@@ -197,7 +259,7 @@ smoke: ## Auth matrix against the running stack: data routes must 401 bare / 200
 	@TOKEN=$$($(MAKE) --no-print-directory token); \
 	[ -n "$$TOKEN" ] || { echo "FAIL: no token from Keycloak (is the stack up?)"; exit 1; }; \
 	fail=0; \
-	for r in fhir/metadata ehrbase/rest/status openfhir/fc/context terminology/fhir/metadata; do \
+	for r in fhir/metadata ehrbase/rest/status openfhir/fc/context terminology/fhir/metadata $(if $(filter 1,$(FEDERATION)),ehrbase2/rest/status); do \
 		no=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r"); \
 		ok=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" "https://localhost/$$r"); \
 		[ "$$no" = 401 ] && [ "$$ok" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
@@ -209,6 +271,19 @@ smoke: ## Auth matrix against the running stack: data routes must 401 bare / 200
 	disc=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/auth/realms/freshehr/.well-known/openid-configuration); \
 	[ "$$disc" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
 	printf '  %-30s %s (want 200)  %s\n' "OIDC discovery" "$$disc" "$$verdict"; \
+	if [ "$(FEDERATION)" = 1 ]; then \
+		no=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/admin/registry); \
+		clin=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/admin/registry); \
+		[ "$$no" = 401 ] && [ "$$clin" = 401 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
+		printf '  %-30s bare:%s (want 401)  freshehr token:%s (want 401)  %s\n' "/admin/registry" "$$no" "$$clin" "$$verdict"; \
+		no=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/v1/definition/query/smoke); \
+		ok=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/v1/definition/query/smoke); \
+		[ "$$no" = 401 ] && [ "$$ok" = 404 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
+		printf '  %-30s bare:%s (want 401)  bearer:%s (want 404, no such query)  %s\n' "/v1/definition/query" "$$no" "$$ok" "$$verdict"; \
+		ui=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/ui/); \
+		[ "$$ui" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
+		printf '  %-30s bare:%s (want 200, login page is client-side)  %s\n' "/ui/" "$$ui" "$$verdict"; \
+	fi; \
 	exit $$fail
 
 .PHONY: hades-snomed

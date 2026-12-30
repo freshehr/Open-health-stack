@@ -95,7 +95,7 @@
     {
       "clientId": "hapi-svc",
       "name": "HAPI openFHIR interceptor",
-      "description": "client_credentials service account the HAPI interceptor uses for the HAPI->EHRbase and HAPI->openFHIR hops. Least privilege: only openfhir.map (optional scope, requested via openfhir.oauth2.scope).",
+      "description": "client_credentials service account the HAPI interceptor uses for the HAPI->EHRbase and HAPI->openFHIR hops. Least privilege: optional scopes openfhir.map, and ITI-83/ITI-104 for Idem.",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
@@ -148,7 +148,27 @@
         }
       ],
       "optionalClientScopes": [
-        "openfhir.map"
+        "openfhir.map",
+        "ITI-83",
+        "ITI-104"
+      ]
+    },
+    {
+      "clientId": "unio",
+      "name": "Unio federation gateway",
+      "description": "client_credentials service account Unio looks patients up in Idem with. ITI-83 only: it may not report EHRs. No roles, so no access to a CDR: queries go there with the caller's own token.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__KC_UNIO_CLIENT_SECRET__",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "ITI-83"
       ]
     },
     {
@@ -319,6 +339,24 @@
     {
       "name": "openfhir.insights",
       "description": "openFHIR: mapping insights API",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "ITI-83",
+      "description": "Idem: look up a patient's identifiers (IHE PIXm query)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "ITI-104",
+      "description": "Idem: report a patient's identifiers (IHE Patient Identity Feed FHIR)",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",

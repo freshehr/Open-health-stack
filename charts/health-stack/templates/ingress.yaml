@@ -12,6 +12,7 @@ metadata:
     #
     #   health-stack              /fhir           HAPI          — edge OAuth (auth-url), no rewrite
     #   health-stack-ehrbase      /ehrbase        EHRbase       — NO edge auth, no rewrite
+    #                             + /ehrbase2 and Unio's /v1, /ui, /admin when enabled
     #   health-stack-openfhir     /openfhir       openFHIR      — NO edge auth (native), + rewrite
     #   health-stack-terminology  /terminology    hades         — edge OAuth (auth-url), + rewrite
     #   health-stack-auth         /auth, /oauth2  keycloak/o2p  — public, no rewrite
@@ -106,6 +107,28 @@ spec:
                 name: ehrbase
                 port:
                   number: {{ .Values.ehrbase.service.port }}
+          {{- if .Values.ehrbase2.enabled }}
+          - path: /ehrbase2
+            pathType: Prefix
+            backend:
+              service:
+                name: ehrbase2
+                port:
+                  number: {{ .Values.ehrbase.service.port }}
+          {{- end }}
+          {{- if .Values.unio.enabled }}
+          {{- /* Unio validates natively too: /v1 against the freshehr realm, /admin against
+                 unio-operators. Its paths are absolute, so it can't move under a prefix. */}}
+          {{- range list "/v1" "/ui" "/admin" }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: unio
+                port:
+                  number: {{ $.Values.unio.service.port }}
+          {{- end }}
+          {{- end }}
 {{- end }}
 ---
 {{- if .Values.ingress.enabled }}

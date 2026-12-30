@@ -47,13 +47,13 @@ clusterIssuer:
 images:
   hapi:
     repository: ghcr.io/freshehrteam/hapi-openfhir
-    tag: "0.4.5"
+    tag: "0.5.0"
   ipsMappings:
     repository: ghcr.io/freshehrteam/fhirconnect-eps-mappings
-    tag: "0.4.5"
+    tag: "0.5.0"
   hades:
     repository: ghcr.io/freshehrteam/hades
-    tag: "0.4.5"
+    tag: "0.5.0"
 
 # Production HAPI sizing (matches patch-hapi-resources.yaml) + point HAPI at the
 # in-cluster openFHIR engine (local mode).
@@ -103,6 +103,34 @@ hades:
 postgres:
   storage: 20Gi
 
+# ── Federation: Unio (gateway + console), Idem (PIX manager), a second EHRbase ──
+# A cluster that was installed without these needs preparation BEFORE they are turned
+# on: see the runbook under "Federation" in the chart README. While Idem is down, HAPI
+# can't create patients or store openEHR data.
+#
+# Pull secret for the private images of Unio and Idem. Create it by hand. It goes on
+# every pod, and replaces any pull secret of the service account: if the team images
+# are private too, its token must be able to read them.
+imagePullSecrets:
+  - name: ghcr-pull
+
+idem:
+  enabled: true
+
+ehrbase2:
+  enabled: true
+
+unio:
+  enabled: true
+  # Demo tools. FOR DEMOS WITH FICTIONAL PATIENTS: captured payloads hold unmasked
+  # patient data, and a simulated failure changes every client's answers. Set all four
+  # to false before real patient data comes in.
+  diagnostics:
+    payload-capture: true
+    query-tools: true
+    fault-simulation: true
+    viewer-access: true
+
 # Secrets are created out-of-band in prod (secret manager / sealed-secrets /
 # External Secrets). Keep create=false. (Terraform's k8s-apps module flips
 # create=true and supplies every value from random_password resources.)
@@ -121,3 +149,12 @@ secrets:
       HAPI_SVC_SECRET: ""
       OAUTH2_PROXY_CLIENT_SECRET: ""
       OAUTH2_PROXY_COOKIE_SECRET: ""
+      UNIO_CLIENT_SECRET: ""
+    unio:
+      UNIO_DB_PASS: ""
+      UNIO_REGISTRY_SECRET_KEY: ""
+      UNIO_REF_HASH_SECRET: ""
+      ADMIN_PASSWORD: ""
+      REGISTRY_CLIENT_SECRET: ""
+    idem:
+      IDEM_POSTGRES_PASSWORD: ""

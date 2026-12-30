@@ -1,0 +1,157 @@
+{
+  "realm": "unio-operators",
+  "enabled": true,
+  "displayName": "Unio",
+  "displayNameHtml": "Unio",
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "clients": [
+    {
+      "clientId": "unio-ui",
+      "name": "Unio Admin UI",
+      "description": "Operator console SPA served at https://localhost/ui/. Public client, Authorization Code + PKCE.",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "rootUrl": "https://localhost",
+      "baseUrl": "/ui/",
+      "redirectUris": [
+        "https://localhost/ui/*"
+      ],
+      "webOrigins": [
+        "https://localhost"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://localhost/ui/*"
+      },
+      "fullScopeAllowed": true,
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "basic",
+        "email"
+      ],
+      "optionalClientScopes": [
+        "address",
+        "phone",
+        "offline_access",
+        "microprofile-jwt"
+      ]
+    },
+    {
+      "clientId": "unio-registry",
+      "name": "Registry loader (make unio-registry)",
+      "description": "client_credentials service account that loads docker/unio/registry.json into Unio. Holds unio-admin.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "dev-unio-registry-client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": true,
+      "defaultClientScopes": [
+        "roles",
+        "basic",
+        "profile"
+      ]
+    }
+  ],
+  "roles": {
+    "client": {
+      "unio-ui": [
+        {
+          "name": "unio-user",
+          "description": "Read everything; run connection tests and probes.",
+          "composite": false,
+          "clientRole": true
+        },
+        {
+          "name": "unio-admin",
+          "description": "Everything unio-user can do, plus registry writes, exclude/include and import. Composite so nobody can hold admin without user.",
+          "composite": true,
+          "composites": {
+            "client": {
+              "unio-ui": [
+                "unio-user"
+              ]
+            }
+          },
+          "clientRole": true
+        }
+      ]
+    }
+  },
+  "users": [
+    {
+      "username": "admin@unio",
+      "email": "admin@unio",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Admin",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "admin",
+          "temporary": false
+        }
+      ],
+      "clientRoles": {
+        "unio-ui": [
+          "unio-admin"
+        ]
+      }
+    },
+    {
+      "username": "viewer@unio",
+      "email": "viewer@unio",
+      "emailVerified": true,
+      "firstName": "Demo",
+      "lastName": "Viewer",
+      "enabled": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "viewer",
+          "temporary": false
+        }
+      ],
+      "clientRoles": {
+        "unio-ui": [
+          "unio-user"
+        ]
+      }
+    },
+    {
+      "username": "service-account-unio-registry",
+      "enabled": true,
+      "serviceAccountClientId": "unio-registry",
+      "clientRoles": {
+        "unio-ui": [
+          "unio-admin"
+        ]
+      }
+    }
+  ],
+  "attributes": {
+    "frontendUrl": "https://localhost/auth"
+  }
+}

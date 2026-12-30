@@ -44,6 +44,7 @@ each route with a different annotation set needs its own object:
 |---|---|---|---|---|
 | `health-stack` | `/fhir` | HAPI | ✅ | — |
 | `health-stack-ehrbase` | `/ehrbase` | EHRbase | ❌ (validates natively) | — |
+| | `/ehrbase2`; `/v1`, `/ui`, `/admin` | second EHRbase; Unio (only when [enabled](#federation-unio-idem--a-second-ehrbase)) | ❌ (validate natively) | — |
 | `health-stack-openfhir` | `/openfhir` | openFHIR | ❌ (validates natively, per-API scopes) | strips prefix |
 | `health-stack-terminology` | `/terminology` | hades | ✅ (no app-level auth; SNOMED licensing) | strips prefix |
 | `health-stack-auth` | `/auth`, `/oauth2` | Keycloak / oauth2-proxy | public | — |
@@ -93,7 +94,7 @@ The chart deploys the **app**, not the cluster add-ons. These must already be
 installed (Terraform's `k8s-apps` module does this):
 
 - An **ingress controller** (`ingress-nginx`) matching `ingress.className`.
-- **cert-manager** (when `ingress.tls.enabled=true`) — provides the ClusterIssuer CRD.
+- **cert-manager** (when `ingress.tls.enabled=true` or `idem.enabled=true`) — provides the issuer and certificate CRDs.
 - A **CSI driver + StorageClass** matching `storage.className` (hcloud-csi on Hetzner).
 
 ## Secrets (required, created out-of-band)
@@ -157,10 +158,162 @@ only there, and the community `openfhir` image is Mongo-only.
 | `hades.storage` | `5Gi` | PVC size for hades' terminology `.db` files (raise **before** importing SNOMED) |
 | `hades.env.JAVA_OPTS` | `-Xmx1g` | hades heap (`-Xmx2g` in `values-hetzner.yaml` for SNOMED-loaded sizing) |
 | `hades.startupFailureThreshold` | `60` | First-boot budget: 10s × this while hades bootstraps its FHIR packages |
+| `unio.enabled` / `idem.enabled` / `ehrbase2.enabled` | `false` | (**on** in `values-hetzner.yaml`) Federation gateway / patient identity manager / second EHRbase, see [Federation](#federation-unio-idem--a-second-ehrbase) |
+| `unio.diagnostics.*` | `false` | Unio's demo tools: `payload-capture`, `query-tools`, `fault-simulation`, `viewer-access` (**all on** in `values-hetzner.yaml` and `values-dev.yaml`), and the playground's `example-queries`. See [Demo tools](#demo-tools) |
+| `imagePullSecrets` | `[]` | (`ghcr-pull` in `values-hetzner.yaml`) Applied to every pod; needed for the private images of Unio and Idem |
 | `postgres.storage` | `5Gi` | PVC size for the shared Postgres |
 | `secrets.create` | `false` | Render placeholder Secrets (dev only) |
 
 See [`values.yaml`](values.yaml) for the full, commented contract.
+
+## Federation (Unio, Idem + a second EHRbase)
+
+What these services do is described in the repo README → Federation. All are off by default, and on in
+`values-hetzner.yaml`:
+
+- `unio.enabled` adds the openEHR federation gateway and its console. It needs `idem.enabled`; without it the render fails.
+- `idem.enabled` adds the patient identity (PIX) manager, and makes HAPI report every EHR to it. From then on HAPI can't
+  create patients or store openEHR data while Idem is down.
+- `ehrbase2.enabled` adds a second EHRbase to query.
+
+Idem has no Ingress. HAPI calls it on `http://idem:8080`. Unio only accepts https, so an nginx container in Idem's pod
+provides `https://idem:8443`. **cert-manager** must be installed for its certificate, which comes from a CA of its own that
+only Unio trusts.
+
+The three Java services need about 1.8 GB of memory together.
+
+### Setting it up
+
+If the cluster already runs this chart without federation, do the
+[runbook](#runbook-turning-federation-on-in-an-existing-cluster) below before step 3.
+
+1. **Create the pull secret** for the private images of Unio and Idem, with a GitHub token (classic) that has the
+   `read:packages` scope. It goes on every pod and replaces a pull secret of the service account, so if the team images
+   are private, the token must be able to read those too.
+
+   ```bash
+   kubectl create secret docker-registry ghcr-pull -n health-stack \
+     --docker-server=ghcr.io --docker-username=<github user> --docker-password=<token>
+   ```
+
+   On a new cluster the namespace doesn't exist until the chart is being installed. Run
+   `kubectl create namespace health-stack` first, or create the secret while `terraform apply` waits: the pods retry.
+
+2. **Turn it on.** `values-hetzner.yaml` already does. Other values files need this, and a standalone install also needs
+   `unio-secret`, `idem-secret` and the chart values named in [`secrets.example.yaml`](secrets.example.yaml):
+
+   ```yaml
+   imagePullSecrets: [{ name: ghcr-pull }]
+   unio: { enabled: true }
+   idem: { enabled: true }
+   ehrbase2: { enabled: true }
+   ```
+
+3. **Install or upgrade** the chart, with `terraform apply` or Helm.
+
+4. **Upload the templates to `ehrbase2`** in the same way as to `ehrbase`, with `/ehrbase2` in the URL:
+
+   ```bash
+   D=health.yourdomain.com
+   TOKEN=$(curl -s https://$D/auth/realms/freshehr/protocol/openid-connect/token -d grant_type=client_credentials \
+     -d client_id=api-client -d client_secret="$(terraform -chdir=terraform/envs/hetzner output -raw kc_api_client_secret)" |
+     jq -r .access_token)
+   for opt in docker/openfhir/bootstrap/*.opt; do
+     curl -sS -X POST https://$D/ehrbase2/rest/openehr/v1/definition/template/adl1.4 -H "Authorization: Bearer $TOKEN" \
+       -H 'Content-Type: application/xml' --data-binary @"$opt" -o /dev/null -w "$opt %{http_code}\n"   # 201, or 409 if there
+   done
+   ```
+
+5. **Load Unio's registry.** Each `systemId` must be the CDR's own `SERVER_NODENAME`. Terraform sets the first to the
+   domain; the second is `ehrbase2.<domain>` unless `ehrbase2.nodeName` is set. The address of Idem differs from compose.
+   The commands read all of this from the cluster, so they work without Terraform too.
+   An import can't contain secrets, so a second call stores the one that Unio asks Idem with. Without it Unio can't find
+   patients. Run both again after changing the registry.
+
+   ```bash
+   D=health.yourdomain.com
+   secret() { kubectl get secret "$1" -n health-stack -o json | jq -r --arg k "$2" '.data[$k] | @base64d'; }
+   client_secret() { secret keycloak-realm "realm-$1.json" | jq -r --arg c "$2" '.clients[] | select(.clientId == $c).secret'; }
+   SYSTEM1=$(secret ehrbase-secret SERVER_NODENAME)
+   SYSTEM2=$(kubectl get deploy ehrbase2 -n health-stack -o json |
+     jq -r '.spec.template.spec.containers[0].env[] | select(.name == "SERVER_NODENAME").value')
+   TOKEN=$(curl -s https://$D/auth/realms/unio-operators/protocol/openid-connect/token \
+     -d grant_type=client_credentials -d client_id=unio-registry \
+     -d client_secret="$(client_secret unio-operators unio-registry)" | jq -r .access_token)
+   REGISTRY=$(jq --arg s1 "$SYSTEM1" --arg s2 "$SYSTEM2" '(.nodes[] | select(.nodeId=="ehrbase")).systemId = $s1
+     | (.nodes[] | select(.nodeId=="ehrbase2")).systemId = $s2
+     | .communities[] |= (.fhirBaseUrl |= sub("//nginx:"; "//idem:") | .oauthTokenEndpoint |= sub("//nginx:"; "//idem:"))' \
+     docker/unio/registry.json)
+
+   echo "$REGISTRY" | curl -sS -X POST https://$D/admin/registry/import -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' --data-binary @- -w '\n%{http_code}\n'
+   echo "$REGISTRY" | jq --arg s "$(client_secret freshehr unio)" '.communities[0] + {oauthClientSecret: $s}' |
+     curl -sS -X PUT https://$D/admin/registry/communities/freshehr -H "Authorization: Bearer $TOKEN" \
+       -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}\n'
+   ```
+
+The console is at `https://<ingress.host>/ui/`, user `admin@unio`, with the password `unio_admin_password` from
+`terraform output -json credentials`.
+
+### Runbook: turning federation on in an existing cluster
+
+The init scripts only run on an empty volume, and Keycloak never updates a realm it already has. So the databases and the
+additions to the `freshehr` realm have to be there **before** the upgrade. Without them the new pods keep restarting,
+`terraform apply` fails, and HAPI can't create patients. The running version doesn't notice any of it.
+
+Check the memory first with `kubectl top nodes`: during the upgrade old and new pods run side by side.
+
+Let Terraform generate the three passwords this needs, and nothing else:
+
+```bash
+cd terraform/envs/hetzner && export KUBECONFIG=$PWD/kubeconfig
+terraform apply -target=random_password.unio_db -target=random_password.idem_db -target=random_password.kc_unio
+cd ../../..
+```
+
+Then run this in bash, from the root of the repo. Run it once: a second time it stops at the first database.
+
+```bash
+pw() { jq -r --arg n "$1" '.resources[] | select(.type == "random_password" and .name == $n)
+  | .instances[0].attributes.result' terraform/envs/hetzner/terraform.tfstate; }
+
+C=charts/health-stack/config
+{
+  sed "s/__UNIO_DB_PASS__/$(pw unio_db)/" $C/init-db-unio.sql.tpl
+  sed "s/__IDEM_DB_PASS__/$(pw idem_db)/" $C/init-db-idem.sql.tpl
+  cat $C/init-db-ehrbase2.sql.tpl
+} | kubectl exec -i -n health-stack postgres-0 -- psql -v ON_ERROR_STOP=1 -U postgres
+
+KC() { kubectl exec -i -n health-stack deploy/keycloak -- /opt/keycloak/bin/kcadm.sh "$@"; }
+id() { KC get "$1" -r freshehr --fields "id,$2" | jq -r ".[] | select(.$2 == \"$3\").id"; }
+REALM=$(sed "s/__KC_UNIO_CLIENT_SECRET__/$(pw kc_unio)/" $C/realm-freshehr.json.tpl)
+KC config credentials --server http://localhost:8080/auth --realm master --user admin --password "$(pw keycloak_admin)"
+HAPI=$(id clients clientId hapi-svc)
+for s in ITI-83 ITI-104; do
+  echo "$REALM" | jq ".clientScopes[] | select(.name == \"$s\")" | KC create client-scopes -r freshehr -f -
+  KC update "clients/$HAPI/optional-client-scopes/$(id client-scopes name $s)" -r freshehr -b '{}'
+done
+echo "$REALM" | jq '.clients[] | select(.clientId == "unio")' | KC create clients -r freshehr -f -
+```
+
+The `unio-operators` realm needs nothing: Keycloak imports it when its pod restarts, because it doesn't exist yet.
+Without Terraform, let `pw` print the passwords that you put into the Secrets.
+
+Then continue with step 3 above. Patients from before Idem are reported the first time data is stored for them. Until then
+Unio can't find them.
+
+### Demo tools
+
+`values-hetzner.yaml` and `values-dev.yaml` turn on `unio.diagnostics`, for demos with fictional patients: the console shows
+the content of every request and answer, has a playground for queries, and can make a CDR look slow or broken.
+
+- **The playground needs a token of the `freshehr` realm** pasted into "Clinical access token", for example one of
+  `api-client`. The console login doesn't work for this: the CDRs need the caller's own token, and they don't accept
+  tokens of the `unio-operators` realm.
+- **Turn everything off before real patient data comes in.** Captured payloads hold unmasked patient data, and a simulated
+  failure changes the answers every client gets. Set the four switches to `false` in the values file, for Terraform
+  together with a new `Chart.yaml` version. Unio restarts, and starting with `payload-capture: false` deletes everything it
+  had stored.
 
 ## Config-change rollouts
 

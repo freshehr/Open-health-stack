@@ -1,0 +1,57 @@
+{
+  "organisations": [
+    { "id": "freshehr-a", "name": "Organisation A (EHRbase)" },
+    { "id": "freshehr-b", "name": "Organisation B (EHRbase 2)" }
+  ],
+  "communities": [
+    {
+      "communityId": "freshehr",
+      "name": "freshEHR",
+      "home": true,
+      "fhirBaseUrl": "https://nginx:8443/fhir",
+      "oauthClientId": "unio",
+      "oauthTokenEndpoint": "https://nginx:8443/auth/realms/freshehr/protocol/openid-connect/token",
+      "oauthScope": "ITI-83"
+    }
+  ],
+  "nodes": [
+    {
+      "nodeId": "ehrbase",
+      "systemId": "local.ehrbase.org",
+      "organisationId": "freshehr-a",
+      "communityId": "freshehr",
+      "product": "EHRbase",
+      "version": null
+    },
+    {
+      "nodeId": "ehrbase2",
+      "systemId": "ehrbase2.ehrbase.org",
+      "organisationId": "freshehr-b",
+      "communityId": "freshehr",
+      "product": "EHRbase",
+      "version": null
+    }
+  ],
+  "endpoints": [
+    {
+      "endpointId": "ehrbase",
+      "nodeId": "ehrbase",
+      "baseUrl": "http://ehrbase:8080/ehrbase/rest/openehr",
+      "pixManagerUrl": null,
+      "authProfile": null,
+      "status": "active",
+      "probeMethod": "GET",
+      "probePath": "http://ehrbase:8080/ehrbase/management/health"
+    },
+    {
+      "endpointId": "ehrbase2",
+      "nodeId": "ehrbase2",
+      "baseUrl": "http://ehrbase2:8080/ehrbase2/rest/openehr",
+      "pixManagerUrl": null,
+      "authProfile": null,
+      "status": "active",
+      "probeMethod": "GET",
+      "probePath": "http://ehrbase2:8080/ehrbase2/management/health"
+    }
+  ]
+}

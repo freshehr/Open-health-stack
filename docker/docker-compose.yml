@@ -6,6 +6,11 @@
 # oauth2-proxy (edge token validator), ONE shared Postgres (a database each
 # for ehrbase/hapi/openfhir/keycloak), and nginx — 8 services.
 #
+# Opt-in profile `federation` (`make up FEDERATION=1`): Unio (openEHR federation
+# gateway + console), Idem (PIX manager: which EHR a patient has in each CDR) and
+# ehrbase2 (a second CDR to federate with). The Unio and Idem images are PRIVATE:
+# `docker login ghcr.io` first.
+#
 # Everything runs in-cluster — there is no hosted-sandbox mode. The openFHIR engine
 # therefore REQUIRES the vendor license at openfhir/license/openfhir-license.json
 # (gitignored); request one at https://open-fhir.com#access.
@@ -16,6 +21,9 @@
 #   /openfhir     engine validates natively (openfhir.protected, per-API scopes)
 #   /terminology  edge-validated by nginx auth_request -> oauth2-proxy
 #   /auth         Keycloak itself, public (token/discovery endpoints)
+#   /ehrbase2     (federation) validates natively, like /ehrbase
+#   /v1           (federation) Unio validates natively, freshehr realm
+#   /ui, /admin   (federation) Unio console, unio-operators realm
 # Get a Bearer token with `make token` (client_credentials, api-client).
 #
 # Usage:
@@ -55,6 +63,8 @@ services:
       # all-or-none rule means the three props are always set together.
       OPENFHIR_BASE_URL: ${OPENFHIR_BASE_URL:-http://openfhir:8080}
       KC_HAPI_SVC_SECRET: ${KC_HAPI_SVC_SECRET:-dev-hapi-svc-secret}
+      # local | pixm. The Makefile sets pixm with FEDERATION=1, which needs Idem.
+      INTERCEPTOR_PIX_MODE: ${INTERCEPTOR_PIX_MODE:-local}
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,7 +83,8 @@ services:
   ehrbase:
     # Pinned, not :latest — matches the Helm chart (values.yaml ehrbase.image.tag);
     # the MANAGEMENT_* env below is version-coupled to this tag.
-    image: ehrbase/ehrbase:2.37.0
+    # The anchor is reused by ehrbase2, so there is one tag to bump.
+    image: &ehrbase-image ehrbase/ehrbase:2.37.0
     container_name: freshehr-ehrbase
     # Direct host port (8082:8080) lives in docker-compose.override.yml.
     environment:
@@ -122,6 +133,104 @@ services:
       timeout: 10s
       retries: 20
       start_period: 90s
+    networks:
+      - health-stack
+
+  # ── ehrbase2 (second CDR, profile `federation`) ───────────────────────────
+  # A second CDR, so that Unio has something to federate with. Same
+  # image and settings as `ehrbase`, but its own database, context path and
+  # system_id.
+  ehrbase2:
+    image: *ehrbase-image
+    container_name: freshehr-ehrbase2
+    profiles: [federation]
+    environment:
+      # See `ehrbase` above for the SECURITY_* / MANAGEMENT_* rationale.
+      SECURITY_AUTHTYPE: ${EHRBASE_SECURITY_AUTHTYPE:-OAUTH}
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUERURI: ${OIDC_ISSUER_URI:-http://keycloak:8080/auth/realms/freshehr}
+      SECURITY_OAUTH2USERROLE: USER
+      SECURITY_OAUTH2ADMINROLE: ADMIN
+      MANAGEMENT_ENDPOINT_HEALTH_ACCESS: READ_ONLY
+      MANAGEMENT_ENDPOINTS_WEB_ACCESS: PUBLIC
+      SERVER_SERVLET_CONTEXTPATH: /ehrbase2
+      DB_URL: jdbc:postgresql://postgres:5432/ehrbase2
+      DB_USER: ${EHRBASE_DB_USER:-ehrbase_restricted}
+      DB_PASS: ${EHRBASE_DB_PASS:-ehrbase_restricted}
+      DB_USER_ADMIN: ${EHRBASE_DB_USER_ADMIN:-ehrbase}
+      DB_PASS_ADMIN: ${EHRBASE_DB_PASS_ADMIN:-ehrbase}
+      # EHRbase may open up to 50 connections; the shared Postgres allows 100.
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "10"
+      SPRING_DATASOURCE_HIKARI_MINIMUMIDLE: "2"
+      # The openEHR system_id. MUST differ from ehrbase's, and must match
+      # `systemId` in unio/registry.json.
+      SERVER_NODENAME: ehrbase2.ehrbase.org
+      SPRING_PROFILES_ACTIVE: local
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/ehrbase2/management/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+    networks:
+      - health-stack
+
+  # ── Idem (PIX manager, profile `federation`) ──────────────────────────────
+  # Knows which EHR a patient has in each CDR. No published port: HAPI calls it
+  # directly, Unio through nginx's internal https port.
+  idem:
+    # Private package, like Unio's.
+    image: ghcr.io/syntaric/idem:1.1.0
+    container_name: freshehr-idem
+    profiles: [federation]
+    environment:
+      IDEM_POSTGRES_URL: jdbc:postgresql://postgres:5432/idem
+      IDEM_POSTGRES_USER: ${IDEM_DB_USER:-idem}
+      IDEM_POSTGRES_PASSWORD: ${IDEM_DB_PASS:-idem}
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://keycloak:8080/auth/realms/freshehr}
+    volumes:
+      - ./idem/application.yml:/app/config/application.yml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    networks:
+      - health-stack
+
+  # ── Unio (openEHR federation gateway + console, profile `federation`) ─────
+  unio:
+    # Private package: `docker login ghcr.io` with read access first.
+    image: ghcr.io/syntaric/unio:1.2.0
+    container_name: freshehr-unio
+    profiles: [federation]
+    environment:
+      SPRING_CONFIG_ADDITIONAL_LOCATION: file:/config/application.yml
+      UNIO_DB_USER: ${UNIO_DB_USER:-unio}
+      UNIO_DB_PASS: ${UNIO_DB_PASS:-unio}
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://keycloak:8080/auth/realms/freshehr}
+      UNIO_REGISTRY_SECRET_KEY: ${UNIO_REGISTRY_SECRET_KEY:-dev-unio-registry-secret-key}
+      UNIO_REF_HASH_SECRET: ${UNIO_REF_HASH_SECRET:-dev-unio-ref-hash-secret}
+    volumes:
+      - ./unio/application.yml:/config/application.yml:ro
+      # Trusts the certificate of nginx's internal https port (`make certs`).
+      - ./nginx/certs/internal-trust.p12:/config/trust.p12:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    # The image ships its own healthcheck (GET /actuator/health).
     networks:
       - health-stack
 
@@ -179,6 +288,9 @@ services:
       #   companion apps that self-register clients via the admin API (e.g.
       #   nictiz-ui's `npm run register`) still get realm_access.roles; the
       #   stack's own imported clients rely on their per-client mappers.
+      # - The whole directory is imported: realm-unio-operators.json (the Unio
+      #   console's operators) comes along even when federation is off, so the
+      #   profile can be switched on later without a volume wipe.
       # - Client `description` fields cap at 255 chars (DB column); longer
       #   values abort the whole import with "value too long".
       - ./keycloak:/opt/keycloak/data/import:ro
@@ -248,8 +360,10 @@ services:
       EHRBASE_USER_ADMIN: ${EHRBASE_DB_USER_ADMIN:-ehrbase}
       EHRBASE_PASSWORD_ADMIN: ${EHRBASE_DB_PASS_ADMIN:-ehrbase}
     volumes:
-      # 02- prefix ⇒ runs after the image's own ehrbase schema bootstrap.
-      - ./ehrbase/init-db.sql:/docker-entrypoint-initdb.d/02-tenants.sql:ro
+      # Scripts run in alphabetical order and the image's own is `createdb.sql`,
+      # so ours needs the zz- prefix to run after it: ehrbase2 uses the roles it
+      # creates, and the healthcheck below relies on ours finishing last.
+      - ./ehrbase/init-db.sql:/docker-entrypoint-initdb.d/zz-tenants.sql:ro
       - db-data:/var/lib/postgresql/data
     healthcheck:
       # `pg_isready` alone is a FALSE POSITIVE on first boot: it reports ready
@@ -317,7 +431,7 @@ services:
   hades:
     build:
       context: ./hades
-    image: ${HADES_IMAGE:-ghcr.io/freshehrteam/hades:0.4.5}
+    image: ${HADES_IMAGE:-ghcr.io/freshehrteam/hades:0.5.0}
     container_name: freshehr-hades
     # No Postgres wiring on purpose: hades keeps its terminology in local *.db
     # files on the volume below (upstream hermes storage), not a SQL database.
@@ -346,7 +460,11 @@ services:
       - "443:443"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # The https port for Unio; the Makefile sets internal.conf with FEDERATION=1.
+      - ./nginx/${NGINX_INTERNAL_CONF:-internal-off.conf}:/etc/nginx/internal.conf:ro
       - ./nginx/certs:/etc/nginx/certs:ro
+    # Don't list unio/idem/ehrbase2 here: they sit behind a profile, and depending on
+    # them would stop the default stack from starting.
     depends_on:
       - hapi
       - ehrbase
