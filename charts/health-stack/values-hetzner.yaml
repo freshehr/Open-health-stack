@@ -125,7 +125,7 @@ idem:
 ehrbase2:
   enabled: true
 
-# Better's CDR. Needs the Secrets better-license and better-pull BEFORE it is turned on:
+# Better's CDR, and with Idem on, a second Idem for it. Needs the Secrets better-license and better-pull BEFORE it is turned on:
 # see "Better's CDR" in the chart README.
 better:
   enabled: true
@@ -170,6 +170,9 @@ secrets:
       OAUTH2_PROXY_CLIENT_SECRET: ""
       OAUTH2_PROXY_COOKIE_SECRET: ""
       UNIO_CLIENT_SECRET: ""
+      ORG_C_SVC_SECRET: ""
+      IDEM_1_CLIENT_SECRET: ""
+      IDEM_2_CLIENT_SECRET: ""
     unio:
       UNIO_DB_PASS: ""
       UNIO_REGISTRY_SECRET_KEY: ""

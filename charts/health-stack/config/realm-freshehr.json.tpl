@@ -201,6 +201,62 @@
       ]
     },
     {
+      "clientId": "org-c-svc",
+      "name": "Organisation C",
+      "description": "client_credentials service account that reports organisation C's patients to the Idem of its community, and to no other.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__KC_ORG_C_SVC_SECRET__",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "ITI-83",
+        "ITI-104"
+      ]
+    },
+    {
+      "clientId": "idem-1",
+      "name": "Idem of community 1",
+      "description": "client_credentials service account for its calls to the Idem of community 2: look a patient up, and be told of changes.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__KC_IDEM_1_CLIENT_SECRET__",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "ITI-83",
+        "ITI-94"
+      ]
+    },
+    {
+      "clientId": "idem-2",
+      "name": "Idem of community 2",
+      "description": "client_credentials service account it tells the Idem of community 1 of changes with.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__KC_IDEM_2_CLIENT_SECRET__",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "ITI-93"
+      ]
+    },
+    {
       "clientId": "oauth2-proxy",
       "name": "oauth2-proxy (ingress auth-url edge validator)",
       "description": "Standard-flow client oauth2-proxy authenticates as; also the audience Bearer tokens must carry.",
@@ -378,6 +434,24 @@
     {
       "name": "ITI-83",
       "description": "Idem: look up a patient's identifiers (IHE PIXm query)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "ITI-93",
+      "description": "Idem: tell another Idem of a changed patient (IHE Mobile Patient Identity Feed)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      }
+    },
+    {
+      "name": "ITI-94",
+      "description": "Idem: subscribe to changes of a patient (IHE Subscribe to Patient Updates)",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",

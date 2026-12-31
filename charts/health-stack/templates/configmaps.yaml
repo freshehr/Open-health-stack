@@ -83,6 +83,9 @@ stringData:
 {{ .Files.Get "config/init-db-idem.sql.tpl"
      | replace "__IDEM_DB_PASS__" (required "secrets.values.idem.IDEM_POSTGRES_PASSWORD is required" $v.idem.IDEM_POSTGRES_PASSWORD)
      | indent 4 }}
+  {{- if .Values.better.enabled }}
+{{ .Files.Get "config/init-db-idem2.sql.tpl" | indent 4 }}
+  {{- end }}
   {{- end }}
   {{- if .Values.better.enabled }}
   init-db-better.sql: |-

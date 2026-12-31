@@ -8,5 +8,5 @@
 #     -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
 #
 # `make certs` runs exactly this. With FEDERATION=1 it also makes internal.crt, internal.key
-# and internal-trust.p12, for the https port between Unio and Idem. Production TLS in k8s is handled by
+# and internal-trust.p12, for the https ports between Unio and the two Idems. Production TLS in k8s is handled by
 # cert-manager (hetzner overlay), not these files.

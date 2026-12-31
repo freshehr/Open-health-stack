@@ -1,8 +1,9 @@
-# Idem, the central PIX manager (idem.enabled=true). Mirrors docker/idem/application.yml.
-# __DOMAIN__ comes from ingress.host and __CONSOLE__ from idem.console.enabled; the
-# database login comes from the Idem Secret.
+# Idem of community 1 (organisations A and B), its PIX manager (idem.enabled=true). Mirrors
+# docker/idem/application.yml. __DOMAIN__ comes from ingress.host, __CONSOLE__ from
+# idem.console.enabled and __DISCOVERY__ from better.enabled; the logins come from Secrets.
 # HAPI's openFHIR interceptor reports every EHR here (ITI-104), and both HAPI and
-# Unio look them up (ITI-83).
+# Unio look them up (ITI-83). Community 2 (organisation C) has an Idem of its own, see
+# idem2-application.yml.tpl.
 
 spring:
   datasource:
@@ -15,6 +16,21 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: https://__DOMAIN__/auth/realms/__REALM__
+  # All from the CA in templates/idem.yaml.
+  ssl:
+    bundle:
+      pem:
+        # Trusts the https ports of both Idem pods.
+        internal:
+          truststore:
+            certificate: file:/certs/ca.crt
+        # The client certificate that community 2 knows this community by.
+        gateway:
+          keystore:
+            certificate: file:/certs/tls.crt
+            private-key: file:/certs/tls.key
+          truststore:
+            certificate: file:/certs/ca.crt
 
 idem:
   # Where Unio finds it: the https port of the nginx container in the same pod.
@@ -49,12 +65,44 @@ idem:
     # agree, or Unio reports the patient as having no EHR there.
     # Only source-client-id may report EHRs of a CDR; anyone else gets a 403.
     - system: http://ehrbase:8080/ehrbase/rest/openehr/ehr-id
-      name: EHRbase
+      name: "Organisation A: EHR id"
       source-client-id: hapi-svc
     - system: http://ehrbase2:8080/ehrbase2/rest/openehr/ehr-id
-      name: EHRbase 2
+      name: "Organisation B: EHR id"
       source-client-id: hapi-svc
-    # Only runs with better.enabled=true.
+    # Community 2's domains (better.enabled=true). Only its own Idem takes reports for
+    # them. Here they are kept for the patients that were found there, without a name.
+    - system: urn:oid:2.999.2.1
+      name: "Organisation C: patient id"
+      trusted: true
+      community: urn:oid:2.999.2
     - system: http://better:8080/better/rest/openehr/ehr-id
-      name: Better CDR
-      source-client-id: hapi-svc
+      name: "Organisation C: EHR id"
+      community: urn:oid:2.999.2
+  # For all calls to elsewhere, except patient discovery.
+  subscriptions:
+    ssl-bundle: internal
+  # Looks for a patient without a BSN at community 2, by name, birth date and gender
+  # (IHE XCPD), when Unio asks for that community's patient id. The timeouts are Idem's
+  # and Unio's defaults, which fit each other.
+  discovery:
+    enabled: __DISCOVERY__
+    callers: [unio]
+    home-community-id: urn:oid:2.999.1
+    ssl-bundle: gateway
+    # Remembers who was found, and then follows their changes at community 2.
+    record-matches: true
+  # 2.999 is the OID arc for examples.
+  communities:
+    - id: urn:oid:2.999.2
+      name: community-2
+      # Its Idem, when it reports a change here.
+      client-id: idem-2
+      fhir-base-url: https://idem2:8443/fhir
+      oauth2:
+        token-uri: https://idem:8443/auth/realms/__REALM__/protocol/openid-connect/token
+        client-id: idem-1
+        client-secret: ${KC_IDEM_1_CLIENT_SECRET}
+      # Not through nginx: the client certificate has to reach Idem itself.
+      xcpd-url: https://idem2:9443/xcpd
+      patient-id-domain: urn:oid:2.999.2.1

@@ -5,19 +5,16 @@ and ingress details, see [hetzner.md](hetzner.md).
 
 ## The functional picture
 
-Every organisation has its own EHR, patient store and CDR. Unio and Idem are shared: there is one of each for the whole
-group of organisations (a "community").
+Every organisation has its own EHR, patient store and CDR. Organisations that share an Idem are a "community": A and B are
+one, C is another. Unio asks the Idem of each.
 
 ```mermaid
 flowchart TB
   asker(["Someone who needs the whole picture<br/>of a patient"])
 
-  subgraph shared["SHARED by all organisations"]
-    direction LR
-    unio["<b>Unio</b><br/>the gateway<br/><i>asks every CDR, merges the answers</i>"]
-    idem["<b>Idem</b><br/>the patient index<br/><i>which EHR in which CDR is this person?</i>"]
-    unio -->|"2 · which EHRs has<br/>this person?"| idem
-  end
+  unio["<b>Unio</b><br/>the gateway<br/><i>asks every CDR, merges the answers</i>"]
+  idem["<b>Idem of community 1</b><br/>the patient index of A and B<br/><i>which EHR in which CDR is this person?</i>"]
+  idem2["<b>Idem of community 2</b><br/>the patient index of C"]
 
   subgraph orgA["ORGANISATION A"]
     ehrA["<b>EHR application</b><br/>Nictiz demo EHR"]
@@ -44,35 +41,40 @@ flowchart TB
   end
 
   asker -->|"1 · all data for<br/>this BSN"| unio
+  unio -->|"2 · which EHRs has<br/>this person?"| idem
+  unio -->|"2 · and here?"| idem2
+  idem <-.->|"no BSN: anyone with this name,<br/>birth date and gender?"| idem2
   patA ==>|"registers its patients"| idem
   patB ==>|"registers its patients"| idem
-  patC ==>|"registers its patients"| idem
+  patC ==>|"registers its patients"| idem2
   unio -->|"3 · query"| cdrA
   unio -->|"3 · query"| cdrB
   unio --> cdrC
 
-  linkStyle 0,7,11,12,13 stroke:#4a90d9,stroke-width:2px
-  linkStyle 8,9,10 stroke:#d98a2b,stroke-width:3px
+  linkStyle 6,7,8,13,14,15 stroke:#4a90d9,stroke-width:2px
+  linkStyle 9,10,11,12 stroke:#d98a2b,stroke-width:3px
   classDef org fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef common fill:#5a3a12,stroke:#d98a2b,color:#fff
   classDef missing fill:#f4f4f4,stroke:#999,color:#555,stroke-dasharray:5 4
   class ehrA,patA,cdrA,cdrB,cdrC org
-  class unio,idem common
+  class unio,idem,idem2 common
   class ehrB,patB,ehrC,patC missing
 ```
 
 - **The patient store (HAPI)** belongs to one organisation and is the source for its patients.
-- **Idem** links the patients of all organisations: this BSN is EHR `x` in CDR A, `y` in CDR B and `z` in
-  CDR C. It holds no clinical data.
+- **Idem** links the patients of its community: this BSN is EHR `x` in CDR A and `y` in CDR B. It holds no clinical data.
+- **The two Idems** need each other only for a patient without a BSN, see the
+  [README](../README.md#a-second-community-with-betters-cdr).
 - **Unio** holds no patients. Without Idem it doesn't know which EHR to ask for in each CDR.
 - **An organisation's own EHR** needs neither for its daily work on its own data. In our setup, HAPI does need Idem to
   create a patient.
 
-In our demo, organisations B and C are only a CDR. HAPI of organisation A creates patients there too, if a request names
-them in the header `X-OpenEhrCdr` (`ehrbase2`, `better`); the demo EHR doesn't send it.
+In our demo, organisation B is only a CDR, and C a CDR with an Idem. HAPI of organisation A creates patients at B too, if a
+request says so in the header `X-OpenEhrCdr: ehrbase2`; the demo EHR doesn't send it. It can't do so at C, which is another
+community: only C itself reports its patients to its Idem. In our demo, `make verify` does that.
 
 C has a CDR from another vendor, [Better](../charts/health-stack/README.md#betters-cdr), to show that the federation
-isn't tied to EHRbase: HAPI and Unio talk to all three through the same openEHR REST API and with the same tokens.
+isn't tied to EHRbase: Unio talks to all three through the same openEHR REST API and with the same tokens.
 
 ## Architecture
 
@@ -88,7 +90,7 @@ flowchart TB
     bff["<b>nictiz-ui</b><br/>web app + its backend (BFF)"]
   end
 
-  edge["<b>ingress-nginx</b><br/>freshehr.syntaric.com<br/>/fhir /ehrbase /ehrbase2 /openfhir<br/>/terminology /unio /idem /auth<br/>/better/rest/openehr/v1"]
+  edge["<b>ingress-nginx</b><br/>freshehr.syntaric.com<br/>/fhir /ehrbase /ehrbase2 /openfhir<br/>/terminology /unio /idem /idem2 /auth<br/>/better/rest/openehr/v1"]
 
   subgraph fhir["FHIR"]
     hapi["<b>HAPI FHIR</b><br/>Patients with names, FHIR Bundles<br/>+ openFHIR interceptor"]
@@ -98,6 +100,7 @@ flowchart TB
 
   subgraph fed["Federation"]
     idem["<b>Idem</b><br/>PIX manager: identifiers → EHR ids"]
+    idem2["<b>Idem 2</b><br/>the one of community 2 (Better)"]
     unio["<b>Unio</b><br/>one AQL query over all CDRs"]
   end
 
@@ -124,15 +127,16 @@ flowchart TB
   unio -.->|"which EHRs<br/>has this BSN?"| idem
   unio -.->|AQL| ehr1
   unio -.->|AQL| ehr2
-  hapi -.->|"only with header<br/>X-OpenEhrCdr"| ehr3
   unio -.->|AQL| ehr3
+  unio -.->|"and here?"| idem2
+  idem -.->|"patients without<br/>a BSN"| idem2
 
   linkStyle 0,1,6,7,8,9,10 stroke:#4a90d9,stroke-width:3px
-  linkStyle 2,3,4,5,11,12,13,14,15,16,17 stroke:#a0a040,stroke-width:1.5px
+  linkStyle 2,3,4,5,11,12,13,14,15,16,17,18 stroke:#a0a040,stroke-width:1.5px
   classDef used fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef other fill:#3d3d2a,stroke:#b0b04a,color:#fff
   class bff,proxy1,hapi,openfhir,idem,ehr1 used
-  class edge,hades,unio,ehr2,ehr3 other
+  class edge,hades,unio,idem2,ehr2,ehr3 other
 ```
 
 Not drawn:
@@ -150,7 +154,9 @@ Who holds what about a patient:
 | HAPI | yes | yes | yes | yes, a copy | FHIR Bundles made from compositions |
 | Idem | **no** | yes | yes | yes, one record per CDR | no |
 | EHRbase | no | no | yes, as the EHR's subject | yes | compositions |
-| EHRbase 2, Better | no | no | no, only Idem has the link | yes | compositions |
+| EHRbase 2 | no | no | no, only Idem has the link | yes | compositions |
+| Idem 2 | as far as C reports it | as far as C reports it | no | yes, of C's patients | no |
+| Better | no | no | no | yes | compositions |
 
 ## 1. A patient is created
 

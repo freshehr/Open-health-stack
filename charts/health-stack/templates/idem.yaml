@@ -1,36 +1,28 @@
 {{- if .Values.idem.enabled }}
 {{- /*
-Idem: the PIX manager that knows which EHR a patient has in each CDR. HAPI reports
-to it and Unio looks patients up in it. The image is private, so imagePullSecrets
-must be set. Needs Keycloak: every caller needs a token.
+Idem: the PIX manager that knows which EHR a patient has in each CDR of its community.
+`idem` is the one of community 1: HAPI reports to it and Unio looks patients up in it.
+With better.enabled there is a second community, whose only CDR is Better's, with `idem2`.
+The image is private, so imagePullSecrets must be set. Needs Keycloak: every caller needs
+a token.
 
-HAPI calls :8080 and Unio :8443, both inside the cluster. Only IDEM Admin has an Ingress
-(idem.console.enabled, see ingress.yaml); /fhir deliberately has none.
-Unio only accepts https, so an nginx container in this pod provides that port.
-cert-manager issues its certificate from a CA of its own, and also writes the trust
+HAPI calls :8080, Unio and the other Idem :8443, all inside the cluster. Only IDEM Admin
+has an Ingress (idem.console.enabled, see ingress.yaml); /fhir deliberately has none.
+Unio only accepts https, so an nginx container in each pod provides that port.
+cert-manager issues the certificates from a CA of its own, and also writes the trust
 store that Unio reads (see unio.yaml).
+
+idem2 answers patient discovery on :9443. That port is not nginx's: Idem has to see the
+client certificate itself.
 */ -}}
 {{- if not .Values.keycloak.enabled }}{{ fail "idem.enabled needs keycloak.enabled" }}{{ end }}
-{{- $config := .Files.Get "config/idem-application.yml.tpl"
-     | replace "__DOMAIN__" .Values.ingress.host
-     | replace "__REALM__" .Values.keycloak.realm
-     | replace "__CONSOLE__" (.Values.idem.console.enabled | toString) }}
-{{- $nginx := .Files.Get "config/idem-nginx.conf"
-     | replace "__KEYCLOAK_PORT__" (.Values.keycloak.service.port | toString) }}
 {{- $labels := include "health-stack.componentLabels" (dict "ctx" . "name" "idem") }}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: idem-config
-  labels:
-    {{- $labels | nindent 4 }}
-data:
-  application.yml: |-
-{{ $config | indent 4 }}
-  nginx.conf: |-
-{{ $nginx | indent 4 }}
----
-# ── Certificate for https://idem:8443 ────────────────────────────────────────
+{{- /* certs: the Secret whose certificate Idem itself uses for patient discovery. */}}
+{{- $idems := list (dict "name" "idem" "config" "config/idem-application.yml.tpl" "certs" "idem-gateway-tls" "community" 1) }}
+{{- if .Values.better.enabled }}
+{{- $idems = append $idems (dict "name" "idem2" "config" "config/idem2-application.yml.tpl" "certs" "idem2-tls" "community" 2 "xcpd" true) }}
+{{- end }}
+# ── The CA of the certificates below ─────────────────────────────────────────
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -68,32 +60,28 @@ spec:
   ca:
     secretName: idem-ca
 ---
+# The client certificate that community 1's Idem shows community 2's. Made without a
+# community 2 as well, because Idem's configuration names the files.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: idem-tls
+  name: idem-gateway-tls
   labels:
     {{- $labels | nindent 4 }}
 spec:
-  secretName: idem-tls
-  dnsNames: [idem]
-  # Ten years, because nginx and Unio only read these files when they start.
+  secretName: idem-gateway-tls
+  # certificate-subject in idem2-application.yml.tpl.
+  commonName: gateway
+  subject:
+    organizations: [Community 1]
   duration: 87600h
-  usages: [digital signature, key encipherment, server auth]
+  usages: [digital signature, client auth]
   privateKey:
     algorithm: ECDSA
     size: 256
   issuerRef:
     kind: Issuer
     name: idem-ca
-  # Adds truststore.p12 (the CA) for Unio. It holds nothing secret, so neither does
-  # the password; it must equal trust-store-password in unio-application.yml.tpl.
-  keystores:
-    pkcs12:
-      create: true
-      passwordSecretRef:
-        name: idem-truststore-password
-        key: password
 ---
 apiVersion: v1
 kind: Secret
@@ -105,14 +93,80 @@ type: Opaque
 stringData:
   password: changeit
 ---
-apiVersion: apps/v1
-kind: Deployment
+# What each Idem gets its token for the other one with. Outside credentials.yaml, as the
+# realm and HAPI's CDRs are, because the realm needs the same values.
+apiVersion: v1
+kind: Secret
 metadata:
-  name: idem
+  name: idem-client-secrets
+  labels:
+    {{- $labels | nindent 4 }}
+type: Opaque
+stringData:
+  KC_IDEM_1_CLIENT_SECRET: {{ required "secrets.values.keycloak.IDEM_1_CLIENT_SECRET is required" .Values.secrets.values.keycloak.IDEM_1_CLIENT_SECRET | quote }}
+  KC_IDEM_2_CLIENT_SECRET: {{ required "secrets.values.keycloak.IDEM_2_CLIENT_SECRET is required" .Values.secrets.values.keycloak.IDEM_2_CLIENT_SECRET | quote }}
+{{- range $idem := $idems }}
+{{- $name := $idem.name }}
+{{- $config := $.Files.Get $idem.config
+     | replace "__DOMAIN__" $.Values.ingress.host
+     | replace "__REALM__" $.Values.keycloak.realm
+     | replace "__DISCOVERY__" ($.Values.better.enabled | toString)
+     | replace "__CONSOLE__" ($.Values.idem.console.enabled | toString) }}
+{{- $nginx := $.Files.Get "config/idem-nginx.conf"
+     | replace "__NAME__" $name
+     | replace "__KEYCLOAK_PORT__" ($.Values.keycloak.service.port | toString) }}
+{{- $labels := include "health-stack.componentLabels" (dict "ctx" $ "name" $name) }}
+---
+# ── {{ $name }} ──────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+  labels:
+    {{- $labels | nindent 4 }}
+data:
+  application.yml: |-
+{{ $config | indent 4 }}
+  nginx.conf: |-
+{{ $nginx | indent 4 }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-tls
   labels:
     {{- $labels | nindent 4 }}
 spec:
-  replicas: {{ .Values.idem.replicas }}
+  secretName: {{ $name }}-tls
+  dnsNames: [{{ $name }}]
+  # Ten years, because nginx and Unio only read these files when they start.
+  duration: 87600h
+  usages: [digital signature, key encipherment, server auth]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    kind: Issuer
+    name: idem-ca
+  {{- if eq $name "idem" }}
+  # Adds truststore.p12 (the CA) for Unio. It holds nothing secret, so neither does
+  # the password; it must equal trust-store-password in unio-application.yml.tpl.
+  keystores:
+    pkcs12:
+      create: true
+      passwordSecretRef:
+        name: idem-truststore-password
+        key: password
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $.Values.idem.replicas }}
   # Two versions must never run side by side: records written by the older one can't be
   # found by name in IDEM Admin. So the old pod stops first, and until the new one is
   # ready HAPI can't create patients.
@@ -120,7 +174,7 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      {{- include "health-stack.selectorLabels" (dict "name" "idem") | nindent 6 }}
+      {{- include "health-stack.selectorLabels" (dict "name" $name) | nindent 6 }}
   template:
     metadata:
       labels:
@@ -128,56 +182,68 @@ spec:
       annotations:
         checksum/config: {{ print $config $nginx | sha256sum }}
     spec:
-      {{- include "health-stack.scheduling" . | nindent 6 }}
+      {{- include "health-stack.scheduling" $ | nindent 6 }}
       initContainers:
-        {{- include "health-stack.waitForPostgres" (dict "ctx" . "host" "postgres" "user" "IDEM_POSTGRES_USER" "userFromEnv" true "secretName" .Values.secretNames.idem) | nindent 8 }}
+        {{- include "health-stack.waitForPostgres" (dict "ctx" $ "host" "postgres" "user" "IDEM_POSTGRES_USER" "userFromEnv" true "secretName" $.Values.secretNames.idem) | nindent 8 }}
       containers:
         - name: idem
-          image: {{ include "health-stack.image" (dict "image" .Values.idem.image) | quote }}
-          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" .Values.idem.image) }}
+          image: {{ include "health-stack.image" (dict "image" $.Values.idem.image) | quote }}
+          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" $.Values.idem.image) }}
           ports:
             - name: http
               containerPort: 8080
+            {{- if $idem.xcpd }}
+            - name: xcpd
+              containerPort: 9443
+            {{- end }}
           env:
             - name: IDEM_POSTGRES_URL
-              value: jdbc:postgresql://postgres:5432/idem
+              value: jdbc:postgresql://postgres:5432/{{ $name }}
+            - name: KC_IDEM_{{ $idem.community }}_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: idem-client-secrets
+                  key: KC_IDEM_{{ $idem.community }}_CLIENT_SECRET
           envFrom:
             - secretRef:
-                name: {{ .Values.secretNames.idem }}    # IDEM_POSTGRES_USER/PASSWORD
+                name: {{ $.Values.secretNames.idem }}    # IDEM_POSTGRES_USER/PASSWORD
           volumeMounts:
             # Idem picks this path up by itself.
             - name: config
               mountPath: /app/config/application.yml
               subPath: application.yml
               readOnly: true
+            - name: certs
+              mountPath: /certs
+              readOnly: true
           # The first start of a new version can migrate the database, and Idem answers
           # nothing until that is done. A start that is stopped halfway begins again.
           startupProbe:
             httpGet:
-              path: {{ .Values.idem.liveness.path }}
+              path: {{ $.Values.idem.liveness.path }}
               port: http
             periodSeconds: 10
-            failureThreshold: {{ .Values.idem.startupFailureThreshold }}
+            failureThreshold: {{ $.Values.idem.startupFailureThreshold }}
           readinessProbe:
             httpGet:
-              path: {{ .Values.idem.readiness.path }}
+              path: {{ $.Values.idem.readiness.path }}
               port: http
-            initialDelaySeconds: {{ .Values.idem.readiness.initialDelaySeconds }}
-            periodSeconds: {{ .Values.idem.readiness.periodSeconds }}
-            failureThreshold: {{ .Values.idem.readiness.failureThreshold }}
+            initialDelaySeconds: {{ $.Values.idem.readiness.initialDelaySeconds }}
+            periodSeconds: {{ $.Values.idem.readiness.periodSeconds }}
+            failureThreshold: {{ $.Values.idem.readiness.failureThreshold }}
           livenessProbe:
             httpGet:
-              path: {{ .Values.idem.liveness.path }}
+              path: {{ $.Values.idem.liveness.path }}
               port: http
-            initialDelaySeconds: {{ .Values.idem.liveness.initialDelaySeconds }}
-            periodSeconds: {{ .Values.idem.liveness.periodSeconds }}
-          {{- with .Values.idem.resources }}
+            initialDelaySeconds: {{ $.Values.idem.liveness.initialDelaySeconds }}
+            periodSeconds: {{ $.Values.idem.liveness.periodSeconds }}
+          {{- with $.Values.idem.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
         - name: https
-          image: {{ include "health-stack.image" (dict "image" .Values.idem.httpsImage) | quote }}
-          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" .Values.idem.httpsImage) }}
+          image: {{ include "health-stack.image" (dict "image" $.Values.idem.httpsImage) | quote }}
+          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" $.Values.idem.httpsImage) }}
           ports:
             - name: https
               containerPort: 8443
@@ -196,10 +262,13 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: idem-config
+            name: {{ $name }}-config
+        - name: certs
+          secret:
+            secretName: {{ $idem.certs }}
         - name: tls
           secret:
-            secretName: idem-tls
+            secretName: {{ $name }}-tls
             items:
               - { key: tls.crt, path: tls.crt }
               - { key: tls.key, path: tls.key }
@@ -207,13 +276,13 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: idem
+  name: {{ $name }}
   labels:
     {{- $labels | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
-    {{- include "health-stack.selectorLabels" (dict "name" "idem") | nindent 4 }}
+    {{- include "health-stack.selectorLabels" (dict "name" $name) | nindent 4 }}
   ports:
     - name: http
       port: 8080
@@ -221,4 +290,10 @@ spec:
     - name: https
       port: 8443
       targetPort: https
+    {{- if $idem.xcpd }}
+    - name: xcpd
+      port: 9443
+      targetPort: xcpd
+    {{- end }}
+{{- end }}
 {{- end }}

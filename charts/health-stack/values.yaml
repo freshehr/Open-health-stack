@@ -147,7 +147,7 @@ secrets:
       OPENFHIR_DB_PASS: openfhir
     # Keycloak + oauth2-proxy credentials. Placeholders for dev (secrets.create=true)
     # ONLY — Terraform overrides every one of these with generated values on Hetzner.
-    # The four client secrets are substituted into the realm import
+    # The client secrets are substituted into the realm import
     # (config/realm-freshehr.json.tpl) AND handed to their consumers, so realm and
     # consumers always agree.
     keycloak:
@@ -161,6 +161,11 @@ secrets:
       # Unio looks patients up in Idem with this client. In the realm even without
       # Unio, because an existing realm is never updated.
       UNIO_CLIENT_SECRET: dev-unio-client-secret
+      # In the realm for the same reason, though only used with Idem and Better's CDR:
+      # organisation C's reports to its Idem, and each Idem's calls to the other.
+      ORG_C_SVC_SECRET: dev-org-c-svc-secret
+      IDEM_1_CLIENT_SECRET: dev-idem-1-client-secret
+      IDEM_2_CLIENT_SECRET: dev-idem-2-client-secret
       # Must be exactly 16, 24 or 32 bytes (oauth2-proxy cookie encryption).
       OAUTH2_PROXY_COOKIE_SECRET: 0123456789abcdef0123456789abcdef
     # Only used when unio.enabled=true.
@@ -426,7 +431,8 @@ unio:
           patient: "999990020"
 
 # ── Idem (PIX manager: which EHR a patient has in each CDR) ──────────────────
-# HAPI reports to it and Unio looks patients up in it. The image is private: set
+# HAPI reports to it and Unio looks patients up in it. With better.enabled there are two,
+# with the same settings: Better's CDR is a community of its own. The image is private: set
 # imagePullSecrets. Needs cert-manager in the cluster, for its https port.
 # While enabled, HAPI can't create patients or store openEHR data when Idem is down.
 idem:

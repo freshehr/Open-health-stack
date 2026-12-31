@@ -51,7 +51,7 @@ flowchart LR
 - **Keycloak** issues all tokens, and **oauth2-proxy** checks them at the edge for the services that can't do it themselves.
 
 Optional, see [Federation](#federation): **Unio** (one query over several CDRs), **Idem** (which EHR a patient has in each
-CDR), a second EHRbase, and Better's CDR.
+CDR), a second EHRbase, and a second community with Better's CDR.
 
 How a real application uses all this is described in [docs/demo-ehr-flows.md](docs/demo-ehr-flows.md).
 
@@ -116,6 +116,8 @@ Everything uses tokens of the Keycloak realm `freshehr`, which is imported from
 | `api-client` | external callers and `make token`; may request every openFHIR scope |
 | `hapi-svc` | HAPI, for its calls to the CDRs, openFHIR (`openfhir.map`) and Idem (`ITI-83`, `ITI-104`) |
 | `unio` | Unio's patient lookups in Idem (`ITI-83`) |
+| `org-c-svc` | organisation C, which reports its patients to its own Idem (`ITI-104`); only with `BETTER=1` |
+| `idem-1`, `idem-2` | the Idem of each community, for its calls to the other (`ITI-83` and `ITI-94`; `ITI-93`); only with `BETTER=1` |
 | `oauth2-proxy` | the check at the edge; also the audience of every service token |
 
 - **openFHIR's scopes must be requested**: `opt.*`, `fc.*` and `conceptmap.*` (each `c`, `r`, `u` or `d`), `openfhir.map`
@@ -160,6 +162,7 @@ make verify FEDERATION=1
 | `/idem/admin/` | API of IDEM Admin | token of the realm `idem-operators` |
 | `/ehrbase2` | second EHRbase | `freshehr` token |
 | `/better/rest/openehr/v1/` | Better's CDR (`BETTER=1`) | `freshehr` token |
+| `/idem2/ui/`, `/idem2/admin/` | IDEM Admin of the second community (`BETTER=1`) | as for `/idem` |
 
 Create a patient with an EHR in both CDRs, then query both by BSN:
 
@@ -175,7 +178,7 @@ curl -k -X POST https://localhost/unio/v1/query/aql \
 ```
 
 `rows` stays empty until data is stored for the patient; `meta.federation` shows which CDRs were queried. The header
-`X-OpenEhrCdr` says where HAPI stores: `local` (the default), `ehrbase2` or `better`.
+`X-OpenEhrCdr` says where HAPI stores: `local` (the default) or `ehrbase2`.
 
 **How Unio finds a patient.** A patient has a different `ehr_id` in each CDR. HAPI reports every EHR it creates to Idem,
 together with the patient's BSN, and Unio asks Idem for the EHRs that go with a BSN.
@@ -189,9 +192,10 @@ together with the patient's BSN, and Unio asks Idem for the EHRs that go with a 
 - Idem's FHIR API has no public route. Unio only calls it over https, through an unpublished port of nginx. nginx logs the
   requests to Idem without their query, because a lookup has the BSN in it.
 
-### Better's CDR
+### A second community, with Better's CDR
 
-`BETTER=1` adds a third CDR, from another vendor, with an OpenSearch of its own. It includes `FEDERATION=1`. You need a
+`BETTER=1` adds a second community: organisation C, with Better's CDR (which has an OpenSearch of its own) and an Idem that
+knows only C's patients. Community 1 is organisations A (EHRbase) and B (EHRbase 2). It includes `FEDERATION=1`. You need a
 licence from Better and a login for their registry.
 
 ```bash
@@ -203,6 +207,24 @@ make template BETTER=1 && make bootstrap
 make unio-registry BETTER=1
 make verify BETTER=1
 ```
+
+**How a patient of C is found.** Unio asks the Idem of each community, and starts from community 1.
+
+- With a BSN, both Idems know the patient by it. They don't need each other.
+- Without one, Unio can ask with a patient id of community 1. That community's Idem then looks at community 2 for somebody with
+  the same name, birth date and gender (IHE XCPD). If there is exactly one, it keeps their identifiers there, but no name or
+  address, and follows changes from then on: when C deletes the patient, Unio no longer finds them.
+- That takes a name on both sides. HAPI reports none, so a patient created through HAPI is never found this way, unless
+  something else reports the name to Idem. Once such a patient is matched at C, HAPI can't change their identifiers any more:
+  it answers 500, because it would report the change for C as well.
+- The first search after a start takes about two seconds, which is as long as Idem waits. If C is missing from the answer, ask
+  again.
+
+`make verify BETTER=1` plays organisation C, because C has no application here: it stores data in Better and reports the
+patients to C's Idem as `org-c-svc`. HAPI belongs to community 1 and can't: with `X-OpenEhrCdr: better` it answers 500,
+because C's EHRs are not community 1's to report.
+
+About Better's CDR:
 
 - Better takes its rights from the token. The role `USER` contains its roles for reading, writing and querying. Its own
   accounts and its admin console are switched off.
@@ -231,7 +253,7 @@ imported terminology.
 ## Database topology
 
 All services share **one Postgres**, each with its own database: `ehrbase`, `hapi`, `openfhir` and `keycloak`, and for
-federation `unio`, `idem`, `ehrbase2` and `better`. They are created on an empty volume by
+federation `unio`, `idem`, `idem2`, `ehrbase2` and `better`. They are created on an empty volume by
 [`init-db.sql`](docker/ehrbase/init-db.sql). The image must stay `ehrbase/ehrbase-v2-postgres`, which has the extensions and
 roles EHRbase needs.
 

@@ -42,6 +42,10 @@ CREATE DATABASE idem OWNER idem;
 GRANT ALL PRIVILEGES ON DATABASE idem TO idem;
 ALTER ROLE idem SET search_path TO public;
 
+-- ── Idem of community 2 (BETTER=1 only), with the role of the first one ──────
+CREATE DATABASE idem2 OWNER idem;
+GRANT ALL PRIVILEGES ON DATABASE idem2 TO idem;
+
 -- ── Better's CDR (third CDR; BETTER=1 only) ─────────────────────────────────
 CREATE USER better WITH ENCRYPTED PASSWORD 'better';
 CREATE DATABASE better OWNER better;

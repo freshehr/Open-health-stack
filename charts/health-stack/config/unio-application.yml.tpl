@@ -38,7 +38,7 @@ unio:
     operator-jwk-set-uri: http://keycloak:8080/auth/realms/unio-operators/protocol/openid-connect/certs
     registry-secret-key: ${UNIO_REGISTRY_SECRET_KEY}
   identity:
-    # Which EHR a patient has in each CDR comes from the PIX manager (Idem) of the
+    # Which EHR a patient has in each CDR comes from the PIX manager (Idem) of its
     # community in the registry.
     mode: pixm
     # The identifiers that may be sent to every community.
@@ -50,8 +50,8 @@ unio:
     # still finds the patient by the old one. The default is 5m.
     binding-ttl: 1m
     ref-hash-secret: ${UNIO_REF_HASH_SECRET}
-    # Idem and Keycloak are called through https://idem:8443, whose certificate
-    # comes from a CA of its own (templates/idem.yaml).
+    # The Idems and Keycloak are called through https://idem:8443 and https://idem2:8443,
+    # whose certificates come from a CA of their own (templates/idem.yaml).
     tls:
       trust-store: /trust/truststore.p12
       trust-store-password: changeit

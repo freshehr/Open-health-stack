@@ -22,9 +22,9 @@ PROFILE ?=
 # verify and versions alike. The Unio and Idem images are private: `docker login
 # ghcr.io` first.
 FEDERATION ?=
-# BETTER=1 adds Better's CDR as a third one, and turns on FEDERATION=1. Pass it to the
-# same targets. It needs a licence in docker/better/license/, and `docker login
-# hub.better.care` first.
+# BETTER=1 adds a second community: Better's CDR as the third one, with an Idem of its
+# own. It turns on FEDERATION=1. Pass it to the same targets. It needs a licence in
+# docker/better/license/, and `docker login hub.better.care` first.
 BETTER ?=
 ifeq ($(BETTER),1)
 override FEDERATION := 1
@@ -33,7 +33,9 @@ export FEDERATION
 export BETTER
 # Where HAPI keeps the EHR a patient has in each CDR: in Idem when it runs.
 export INTERCEPTOR_PIX_MODE := $(if $(filter 1,$(FEDERATION)),pixm,local)
-# nginx's https port for Unio, or nothing.
+# Whether Idem looks for patients without a BSN at community 2, which needs its Idem.
+export IDEM_DISCOVERY_ENABLED := $(if $(filter 1,$(BETTER)),true,false)
+# nginx's https ports for Unio and the Idems, or nothing.
 export NGINX_INTERNAL_CONF := $(if $(filter 1,$(FEDERATION)),internal.conf,internal-off.conf)
 # What nginx shows at /. The front page links to Unio and Idem, so only with FEDERATION=1.
 export NGINX_FRONT_PAGE := $(if $(filter 1,$(FEDERATION)),../$(CHART)/config/landing.html,./nginx/routes.html)
@@ -69,8 +71,28 @@ certs: $(if $(filter 1,$(FEDERATION)),internal-certs) ## Generate self-signed de
 INTERNAL_CERTS := $(DOCKER_DIR)/nginx/certs
 UNIO_IMAGE = $(shell sed -n 's/^ *image: *\(ghcr.io\/syntaric\/unio:[^ ]*\).*/\1/p' $(DOCKER_DIR)/docker-compose.yml)
 
+# For patient discovery between the two Idems, which calls idem2 directly: the client
+# certificate of community 1's Idem, and the server certificate of community 2's. Each
+# trusts exactly the other's. Idem doesn't run as root, so it has to be able to read
+# the keys.
+IDEM_CERTS := $(DOCKER_DIR)/idem/certs
+
 .PHONY: internal-certs
-internal-certs: $(INTERNAL_CERTS)/internal.crt $(INTERNAL_CERTS)/internal-trust.p12
+internal-certs: $(INTERNAL_CERTS)/internal.crt $(INTERNAL_CERTS)/internal-trust.p12 $(IDEM_CERTS)/gateway.crt $(IDEM_CERTS)/idem2.crt
+
+$(IDEM_CERTS)/gateway.crt:
+	@mkdir -p $(IDEM_CERTS)
+	openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+		-keyout $(IDEM_CERTS)/gateway.key -out $@ \
+		-subj "/O=Community 1/CN=gateway" -addext "extendedKeyUsage=clientAuth"
+	@chmod a+r $(IDEM_CERTS)/gateway.key
+
+$(IDEM_CERTS)/idem2.crt:
+	@mkdir -p $(IDEM_CERTS)
+	openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+		-keyout $(IDEM_CERTS)/idem2.key -out $@ \
+		-subj "/CN=idem2" -addext "subjectAltName=DNS:idem2" -addext "extendedKeyUsage=serverAuth"
+	@chmod a+r $(IDEM_CERTS)/idem2.key
 
 $(INTERNAL_CERTS)/internal.crt:
 	@mkdir -p $(INTERNAL_CERTS)
@@ -89,7 +111,7 @@ build: ## Build the custom images: hapi (fetches the interceptor JAR) + hades (f
 	$(COMPOSE) build hapi hades
 
 .PHONY: up
-up: env certs $(if $(filter 1,$(BETTER)),better-license) ## Bring up the whole compose stack (8 services; FEDERATION=1 adds Unio, Idem + a second EHRbase, BETTER=1 also Better's CDR)
+up: env certs $(if $(filter 1,$(BETTER)),better-license) ## Bring up the whole compose stack (8 services; FEDERATION=1 adds Unio, Idem + a second EHRbase, BETTER=1 also Better's CDR and an Idem for it)
 	$(COMPOSE) up -d
 
 # Docker would make a directory of a missing file, and Better's error doesn't say so.
@@ -188,13 +210,13 @@ template: ## Upload every operational template (OPT) in the bootstrap dir into e
 	done
 
 .PHONY: unio-registry
-unio-registry: ## Load the CDR registry (docker/unio/registry.json, with BETTER=1 also registry-better.json) into Unio (required once per fresh stack with FEDERATION=1)
+unio-registry: ## Load the CDRs and communities (docker/unio/registry.json, with BETTER=1 also registry-better.json) into Unio (required once per fresh stack with FEDERATION=1)
 	@# Idempotent: the import updates or creates rows and never deletes any, so
 	@# sources added by hand in the console survive.
 	@#
-	@# An import can't contain secrets, so the one that Unio asks Idem with is
+	@# An import can't contain secrets, so the one that Unio asks each Idem with is
 	@# stored by a second call. That call replaces the whole community, hence the
-	@# sed: it takes the one community in the file.
+	@# sed: it takes the one community in each file.
 	@TOKEN=$$(curl -sS -X POST http://localhost:8081/auth/realms/unio-operators/protocol/openid-connect/token \
 		-d grant_type=client_credentials -d client_id=unio-registry \
 		-d client_secret=$${UNIO_REGISTRY_CLIENT_SECRET:-dev-unio-registry-client-secret} \
@@ -206,14 +228,14 @@ unio-registry: ## Load the CDR registry (docker/unio/registry.json, with BETTER=
 			-o /dev/null -w '%{http_code}'); \
 		echo "  import of $$file.json -> HTTP $$code"; \
 		case "$$code" in 2*) ;; *) echo "ERROR: registry import failed (HTTP $$code) — is Unio running (make up FEDERATION=1)?"; exit 1;; esac; \
-	done; \
-	community=$$(tr -d '\n' < $(DOCKER_DIR)/unio/registry.json | sed 's/.*"communities": *\[ *\({[^]]*[^ ]\) *}  *\].*/\1/'); \
-	id=$$(printf '%s' "$$community" | sed 's/.*"communityId": *"\([^"]*\)".*/\1/'); \
-	code=$$(printf '%s,"oauthClientSecret":"%s"}' "$$community" "$${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
-		| curl -sSk -X PUT "https://localhost/unio/admin/registry/communities/$$id" -H "Authorization: Bearer $$TOKEN" \
-			-H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}'); \
-	echo "  client secret of community $$id -> HTTP $$code"; \
-	case "$$code" in 2*) ;; *) echo "ERROR: could not store the client secret (HTTP $$code); without it Unio can't ask Idem"; exit 1;; esac
+		community=$$(tr -d '\n' < $(DOCKER_DIR)/unio/$$file.json | sed 's/.*"communities": *\[ *\({[^]]*[^ ]\) *}  *\].*/\1/'); \
+		id=$$(printf '%s' "$$community" | sed 's/.*"communityId": *"\([^"]*\)".*/\1/'); \
+		code=$$(printf '%s,"oauthClientSecret":"%s"}' "$$community" "$${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
+			| curl -sSk -X PUT "https://localhost/unio/admin/registry/communities/$$id" -H "Authorization: Bearer $$TOKEN" \
+				-H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}'); \
+		echo "  client secret of community $$id -> HTTP $$code"; \
+		case "$$code" in 2*) ;; *) echo "ERROR: could not store the client secret (HTTP $$code); without it Unio can't ask Idem"; exit 1;; esac; \
+	done
 
 .PHONY: bootstrap
 bootstrap: ## Make openFHIR re-scan its bootstrap dir (no restart needed)
@@ -299,18 +321,20 @@ smoke: ## Auth matrix against the running stack: data routes must 401 bare / 200
 		ok=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/unio/v1/definition/query/smoke); \
 		[ "$$no" = 401 ] && [ "$$ok" = 404 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
 		printf '  %-30s bare:%s (want 401)  bearer:%s (want 404, no such query)  %s\n' "/unio/v1/definition/query" "$$no" "$$ok" "$$verdict"; \
-		no=$$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/idem/admin/auth/me); \
-		clin=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" https://localhost/idem/admin/auth/me); \
-		[ "$$no" = 401 ] && [ "$$clin" = 401 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
-		printf '  %-30s bare:%s (want 401)  freshehr token:%s (want 401)  %s\n' "/idem/admin/auth/me" "$$no" "$$clin" "$$verdict"; \
-		for r in unio/ui/ idem/ui/; do \
+		for r in idem $(if $(filter 1,$(BETTER)),idem2); do \
+			no=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r/admin/auth/me"); \
+			clin=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" "https://localhost/$$r/admin/auth/me"); \
+			[ "$$no" = 401 ] && [ "$$clin" = 401 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
+			printf '  %-30s bare:%s (want 401)  freshehr token:%s (want 401)  %s\n' "/$$r/admin/auth/me" "$$no" "$$clin" "$$verdict"; \
+		done; \
+		for r in unio/ui/ idem/ui/ $(if $(filter 1,$(BETTER)),idem2/ui/); do \
 			ui=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r"); \
 			[ "$$ui" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
 			printf '  %-30s bare:%s (want 200, login page is client-side)  %s\n' "/$$r" "$$ui" "$$verdict"; \
 		done; \
 		curl -sk https://localhost/ | grep -q 'href="/unio/ui/"' && verdict=OK || { verdict=FAIL; fail=1; }; \
 		printf '  %-30s the front page  %s\n' "/" "$$verdict"; \
-		for r in idem/fhir/metadata idem/actuator/health unio/actuator/health admin/registry ui/ v1/query/aql better/health better/adminconsole/status better/rest/v1/template; do \
+		for r in idem/fhir/metadata idem/actuator/health idem2/fhir/metadata idem2/actuator/health unio/actuator/health admin/registry ui/ v1/query/aql better/health better/adminconsole/status better/rest/v1/template; do \
 			no=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r"); \
 			[ "$$no" = 404 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
 			printf '  %-30s bare:%s (want 404, not published)  %s\n' "/$$r" "$$no" "$$verdict"; \

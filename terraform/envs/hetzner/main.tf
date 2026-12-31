@@ -115,6 +115,20 @@ resource "random_password" "kc_unio" {
   length  = 32
   special = false
 }
+# Organisation C's reports to its Idem, and each Idem's calls to the other. In the realm
+# even while better.enabled=false.
+resource "random_password" "kc_org_c_svc" {
+  length  = 32
+  special = false
+}
+resource "random_password" "kc_idem_1" {
+  length  = 32
+  special = false
+}
+resource "random_password" "kc_idem_2" {
+  length  = 32
+  special = false
+}
 resource "random_password" "oauth2_proxy_client" {
   length  = 32
   special = false
@@ -185,6 +199,9 @@ module "apps" {
   kc_api_client_secret       = random_password.kc_api_client.result
   kc_hapi_svc_secret         = random_password.kc_hapi_svc.result
   kc_unio_client_secret      = random_password.kc_unio.result
+  kc_org_c_svc_secret        = random_password.kc_org_c_svc.result
+  kc_idem_1_client_secret    = random_password.kc_idem_1.result
+  kc_idem_2_client_secret    = random_password.kc_idem_2.result
   oauth2_proxy_client_secret = random_password.oauth2_proxy_client.result
   oauth2_proxy_cookie_secret = random_password.oauth2_proxy_cookie.result
 

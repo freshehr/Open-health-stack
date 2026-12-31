@@ -14,7 +14,7 @@
 #
 # FEDERATION=1 adds section 10: a patient with an EHR in both CDRs, found through
 # Idem, and one query through Unio that returns rows from both. BETTER=1 adds
-# Better's CDR to those checks as the third one.
+# community 2 to those checks: Better's CDR and an Idem of its own.
 #
 # Fixture provenance: scripts/fixtures/eps.example.bundle.json is copied from
 # ../freshehr-nictiz-ui/fixtures/eps.example.bundle.json with one change — a
@@ -186,9 +186,10 @@ esac
 # Unio remember the ones from earlier runs.
 if [ "${FEDERATION:-}" = 1 ]; then
   echo
-  # Per CDR: its id in HAPI and its context path, which is its host name as well.
+  # The CDRs HAPI stores in. Per CDR: its id in HAPI and its context path, which is its
+  # host name as well. Not Better: its patients belong to community 2's Idem, and HAPI
+  # reports to community 1's.
   CDRS="local:ehrbase ehrbase2:ehrbase2"
-  [ "${BETTER:-}" != 1 ] || CDRS="$CDRS better:better"
   cdr_ids=$(for cdr in $CDRS; do printf ',%s' "${cdr%%:*}"; done)
   echo "Federation (Idem + Unio; CDRs: ${cdr_ids#,}):"
   BSN_SYSTEM=http://fhir.nl/fhir/NamingSystem/bsn
@@ -196,24 +197,28 @@ if [ "${FEDERATION:-}" = 1 ]; then
   BSN=9$run; NEW_BSN=8$run
   started=$(date +%s)
 
-  # The token Unio itself asks Idem with.
-  UNIO_TOKEN=$(KC_API_CLIENT_ID=unio KC_API_CLIENT_SECRET="${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
-    KC_TOKEN_SCOPES=ITI-83 fetch_token)
+  # token_for <client> <secret> <scopes>
+  token_for() { KC_API_CLIENT_ID=$1 KC_API_CLIENT_SECRET=$2 KC_TOKEN_SCOPES=$3 fetch_token; }
+  # The token Unio itself asks the Idems with.
+  UNIO_TOKEN=$(token_for unio "${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" ITI-83)
   [ -n "$UNIO_TOKEN" ] || fail "no token for the client unio — is it in the realm? An existing realm is never updated: make destroy, or add it by hand"
   # Idem has no route from the host. This takes the one Unio uses, certificate check included.
   idem() {
     docker exec freshehr-nginx curl -sS --cacert /etc/nginx/certs/internal.crt "$@"
   }
-  # idem_lookup <bsn> <ehr-id system> → the answer, HTTP code on the last line
+  # idem_lookup <bsn> <ehr-id system>, or for another id
+  # idem_lookup <id> <ehr-id system> <system of the id> → community 1's answer, HTTP code on the last line
   idem_lookup() {
-    idem -G -w '\n%{http_code}' -H "Authorization: Bearer $UNIO_TOKEN" 'https://nginx:8443/fhir/Patient/$ihe-pix' \
-      --data-urlencode "sourceIdentifier=$BSN_SYSTEM|$1" --data-urlencode "targetSystem=$2"
+    idem -G -w '\n%{http_code}' -H "Authorization: Bearer $UNIO_TOKEN" \
+      'https://nginx:8443/fhir/Patient/$ihe-pix' \
+      --data-urlencode "sourceIdentifier=${3:-$BSN_SYSTEM}|$1" --data-urlencode "targetSystem=$2"
   }
-  # unio_query <bsn> → the answer, HTTP code on the last line
+  # unio_query <bsn>, or unio_query <id> <system of the id> → the answer, HTTP code on the last line
   unio_query() {
+    local patient="e/ehr_status/subject/external_ref"
     curl -sk -w '\n%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" \
       -H 'Content-Type: application/json' -H 'Accept: application/json' \
-      -d "{\"q\":\"SELECT c/uid/value AS uid FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '$1'\"}" \
+      -d "{\"q\":\"SELECT c/uid/value AS uid FROM EHR e CONTAINS COMPOSITION c WHERE $patient/id/value = '$1'${2:+ AND $patient/namespace = '$2'}\"}" \
       "$EDGE/unio/v1/query/aql"
   }
 
@@ -251,6 +256,53 @@ if [ "${FEDERATION:-}" = 1 ]; then
       *) fail "EPS bundle with X-OpenEhrCdr: $1 → Location '${loc:-none}' (want one under $2)";;
     esac
   done
+
+  # Organisation C has no patient store in this stack, so this script plays its system:
+  # it makes the EHR in Better and reports the patient to community 2's Idem as C's client.
+  if [ "${BETTER:-}" = 1 ]; then
+    ORG_C_TOKEN=$(token_for org-c-svc "${KC_ORG_C_SVC_SECRET:-dev-org-c-svc-secret}" ITI-104)
+    [ -n "$ORG_C_TOKEN" ] || fail "no token for the client org-c-svc — is it in the realm? An existing realm is never updated: make destroy, or add it by hand"
+    HAPI_TOKEN=$(token_for hapi-svc "${KC_HAPI_SVC_SECRET:-dev-hapi-svc-secret}" ITI-104)
+    A_EHR=http://ehrbase:8080/ehrbase/rest/openehr/ehr-id
+    A_PATIENT=http://hapi:8080/fhir/Patient
+    C_EHR=http://better:8080/better/rest/openehr/ehr-id
+    C_PATIENT=urn:oid:2.999.2.1
+    # The composition that HAPI stored in EHRbase, without its id.
+    a_uid=$(printf '%s' "$uids" | sed -n 's/.* local=\([^ ]*\).*/\1/p')
+    composition=$(curl -sk -H "Authorization: Bearer $TOKEN" -H 'Accept: application/json' \
+      "$EDGE/ehrbase/rest/openehr/v1/ehr/$(ehr_id_for local)/composition/$a_uid" \
+      | tr -d '\n' | sed 's/, *"uid" *: *{ *"_type" *: *"OBJECT_VERSION_ID", *"value" *: *"[^"]*" *}//')
+    # new_ehr <context path of the CDR> → the ehr_id of a new EHR with that composition,
+    # and the composition's id
+    new_ehr() {
+      local base="$EDGE/$1/rest/openehr/v1/ehr" ehr
+      ehr=$(curl -sk -o /dev/null -D - -X POST -H "Authorization: Bearer $TOKEN" "$base" \
+        | tr -d '\r' | sed -n 's|^[Ll]ocation:.*/ehr/\([^/]*\)$|\1|p')
+      printf '%s %s' "$ehr" "$(printf '%s' "$composition" | curl -sk -o /dev/null -D - -X POST \
+        -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @- "$base/$ehr/composition" \
+        | tr -d '\r' | sed -n 's|^[Ll]ocation:.*/composition/\([^/:]*\).*$|\1|p')"
+    }
+    # report <port of the Idem> <token> <ehr-id system> <ehr_id> <patient id system>
+    # <patient id> <bsn or nothing> <family name> <city> → HTTP code
+    report() {
+      idem -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $2" -H 'Content-Type: application/fhir+json' \
+        "https://nginx:$1/fhir/Patient?identifier=$3%7C$4" -d "{\"resourceType\":\"Patient\",\"active\":true,
+          \"identifier\":[{\"system\":\"$3\",\"value\":\"$4\"},{\"system\":\"$5\",\"value\":\"$6\"}${7:+,{\"system\":\"$BSN_SYSTEM\",\"value\":\"$7\"\}}],
+          \"name\":[{\"family\":\"$8\",\"given\":[\"Test\"]}],\"gender\":\"female\",\"birthDate\":\"1985-06-12\",
+          \"address\":[{\"city\":\"$9\"}]}"
+    }
+    # unreport <port of the Idem> <token> <ehr-id system> <ehr_id> → HTTP code
+    unreport() {
+      idem -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $2" \
+        "https://nginx:$1/fhir/Patient?identifier=$3%7C$4"
+    }
+    read -r c_ehr c_uid <<< "$(new_ehr better)"
+    uids="$uids better=${c_uid:-none}"
+    assert_contains "Organisation C: an EHR with a composition in Better" '^.+ .+$' "${c_ehr:-} ${c_uid:-}"
+    assert_contains "Organisation C reports it to community 2's Idem" '^20[01]$' \
+      "$(report 8444 "$ORG_C_TOKEN" "$C_EHR" "$c_ehr" "$C_PATIENT" "c-$run" "$BSN" "StackVerifyFederation" "C$run")"
+  fi
+
   # assert_rows <description> <Unio answer> — every composition, from its CDR
   assert_rows() {
     local uid
@@ -271,6 +323,8 @@ if [ "${FEDERATION:-}" = 1 ]; then
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/fhir+json' --data-binary @- \
     "$EDGE/fhir/Patient/$FED_PATIENT_ID")
   assert_eq "HAPI Patient update with a corrected BSN" 200 "$ucode" "interceptor older than 2.1.0?"
+  [ "${BETTER:-}" != 1 ] || assert_eq "Organisation C corrects the BSN too" 200 \
+    "$(report 8444 "$ORG_C_TOKEN" "$C_EHR" "$c_ehr" "$C_PATIENT" "c-$run" "$NEW_BSN" "StackVerifyFederation" "C$run")"
   assert_rows "Unio query by the corrected BSN" "$(unio_query "$NEW_BSN")"
   assert_eq "Idem no longer knows the old BSN" 404 \
     "$(idem_lookup "$BSN" http://ehrbase:8080/ehrbase/rest/openehr/ehr-id | tail -n1)"
@@ -302,17 +356,83 @@ if [ "${FEDERATION:-}" = 1 ]; then
       "::$(sed -n 's/.*"systemId": "\([^"]*\)".*/\1/p' "$ROOT/docker/unio/registry-better.json")::" "$(unio_query "$NEW_BSN")"
   fi
 
-  # 10f. A lookup has the BSN in its address, which must not end up in nginx's log.
+  # 10f. Two communities: a patient without a BSN, who is known at A and at C.
+  if [ "${BETTER:-}" = 1 ]; then
+    a_id=a-nobsn-$run; c_id=c-nobsn-$run; family=NoBsn$run
+    read -r a2_ehr a2_uid <<< "$(new_ehr ehrbase)"
+    read -r c2_ehr c2_uid <<< "$(new_ehr better)"
+    assert_contains "An EHR with a composition at A and at C" '^[^ ]+ [^ ]+$' "${a2_uid:-} ${c2_uid:-}"
+    # With a name, which HAPI doesn't report: without one nobody can be found by it.
+    assert_contains "Patient without a BSN reported at A" '^20[01]$' \
+      "$(report 8443 "$HAPI_TOKEN" "$A_EHR" "$a2_ehr" "$A_PATIENT" "$a_id" "" "$family" "A$run")"
+    assert_contains "Patient without a BSN reported at C" '^20[01]$' \
+      "$(report 8444 "$ORG_C_TOKEN" "$C_EHR" "$c2_ehr" "$C_PATIENT" "$c_id" "" "$family" "C$run")"
+    # until_idem1_says <regex> → Idem 1's last answer for C's EHR of A's patient. It asks
+    # Idem 2 in the background, hence the wait.
+    until_idem1_says() {
+      local answer deadline=$(( $(date +%s) + 30 ))
+      while answer=$(idem_lookup "$a_id" "$C_EHR" "$A_PATIENT"); \
+        ! printf '%s' "$answer" | grep -qE "$1" && [ "$(date +%s)" -lt "$deadline" ]; do sleep 1; done
+      printf '%s' "$answer"
+    }
+    # Unio's question makes Idem 1 look, so before it there is nothing on record.
+    no_ehr='^\{"resourceType":"Parameters"\}'
+    assert_contains "Idem 1 doesn't know C's EHR yet" "$no_ehr" "$(idem_lookup "$a_id" "$C_EHR" "$A_PATIENT")"
+    # Right after a start, the first search takes about as long as Idem waits for one (2s).
+    deadline=$(( $(date +%s) + 15 ))
+    while found=$(unio_query "$a_id" "$A_PATIENT"); \
+      ! printf '%s' "$found" | grep -qE "\"${c2_uid:-none}(::|\")" && [ "$(date +%s)" -lt "$deadline" ]; do sleep 1; done
+    assert_contains "Unio finds the patient at C by name, asked by A's patient id" "\"${c2_uid:-none}(::|\")" "$found" \
+      "$(printf '%s' "$found" | head -c 600)"
+    assert_contains "Idem 1 keeps the match, with C's EHR id" "\"$c2_ehr\"" "$(until_idem1_says "$c2_ehr")"
+    # What only C knows, the city, must be in Idem 2's database and not in Idem 1's.
+    in_database() {
+      docker exec freshehr-postgres sh -c "pg_dump -U \"\$POSTGRES_USER\" --data-only $1" | grep -c "$2"
+    }
+    assert_contains "Idem 2's database has C's address of the patient" '^[1-9]' "$(in_database idem2 "C$run")"
+    assert_contains "Idem 1's database has A's" '^[1-9]' "$(in_database idem "A$run")"
+    assert_eq "Idem 1's database doesn't have C's" 0 "$(in_database idem "C$run")"
+
+    assert_eq "Idem 2: HAPI may not report an EHR of C" 403 \
+      "$(report 8444 "$HAPI_TOKEN" "$C_EHR" "$c2_ehr" "$C_PATIENT" "$c_id" "" "$family" "C$run")"
+    assert_eq "Idem 1: organisation C may not report an EHR of A" 403 \
+      "$(report 8443 "$ORG_C_TOKEN" "$A_EHR" "$a2_ehr" "$A_PATIENT" "$a_id" "" "$family" "C$run")"
+    assert_eq "Idem 1: nobody may report an EHR of C there" 403 \
+      "$(report 8443 "$ORG_C_TOKEN" "$C_EHR" "$c2_ehr" "$C_PATIENT" "$c_id" "" "$family" "C$run")"
+    # The same request twice, so that only the client certificate can make the difference.
+    # nginx's container has no client key, hence idem for the second one.
+    assert_eq "Idem 2: no patient discovery without a client certificate" 000 \
+      "$(docker exec freshehr-idem curl -s --cacert /certs/idem2.crt -o /dev/null -w '%{http_code}' https://idem2:9443/xcpd)"
+    assert_contains "Idem 2: with community 1's certificate it answers" '^[1-5][0-9][0-9]$' \
+      "$(docker exec freshehr-idem curl -s --cacert /certs/idem2.crt --cert /certs/gateway.crt --key /certs/gateway.key \
+        -o /dev/null -w '%{http_code}' https://idem2:9443/xcpd)"
+    assert_eq "Idem 2 has no published port" "" "$(docker port freshehr-idem2)$(docker port freshehr-nginx 8444 2>/dev/null)"
+
+    assert_contains "Organisation C deletes the patient" '^20[04]$' "$(unreport 8444 "$ORG_C_TOKEN" "$C_EHR" "$c2_ehr")"
+    assert_contains "Idem 1 follows: C's EHR is gone there" "$no_ehr" "$(until_idem1_says "$no_ehr")"
+  fi
+
+  # 10g. A lookup has the BSN in its address, which must not end up in nginx's log.
   nginx_log=$(docker logs --since "$started" freshehr-nginx 2>&1)
   assert_contains "nginx logs the lookups in Idem" '"GET /fhir/Patient/(\$|%24)ihe-pix HTTP' "$nginx_log"
   assert_eq "nginx's log has no BSN" 0 "$(printf '%s' "$nginx_log" | grep -cE "$BSN|$NEW_BSN")"
 
-  # 10g. Last, because Unio remembers the lookup of the old BSN for binding-ttl (1m).
+  # 10h. Last, because Unio remembers the lookup of the old BSN for binding-ttl (1m).
   deadline=$(( $(date +%s) + 75 ))
   while old=$(unio_query "$BSN"); ! printf '%s' "$old" | grep -q '"rows":\[\]' && [ "$(date +%s)" -lt "$deadline" ]; do
     sleep 3
   done
   assert_contains "Unio: the old BSN no longer finds the patient" '"rows":\[\].*"not-resolved"' "$old"
+  if [ "${BETTER:-}" = 1 ]; then
+    while gone=$(unio_query "$a_id" "$A_PATIENT"); printf '%s' "$gone" | grep -q "$c2_uid" && [ "$(date +%s)" -lt "$deadline" ]; do
+      sleep 3
+    done
+    assert_eq "Unio: what C deleted is no longer found" 0 "$(printf '%s' "$gone" | grep -c "$c2_uid")"
+    assert_contains "Unio: C's Idem answered that it has no such patient" '"id":"better","status":"not-resolved"' "$gone"
+    assert_contains "Unio: what A has still is" "\"${a2_uid:-none}(::|\")" "$gone"
+    assert_contains "cleanup: A's patient without a BSN" '^20[04]$' "$(unreport 8443 "$HAPI_TOKEN" "$A_EHR" "$a2_ehr")"
+    assert_contains "cleanup: C's patient" '^20[04]$' "$(unreport 8444 "$ORG_C_TOKEN" "$C_EHR" "$c_ehr")"
+  fi
 
   dcode=$(curl -sk -o /dev/null -w '%{http_code}' -X DELETE \
     -H "Authorization: Bearer $TOKEN" "$EDGE/fhir/Patient/$FED_PATIENT_ID")

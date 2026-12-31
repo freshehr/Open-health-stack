@@ -11,9 +11,9 @@
 # ehrbase2 (a second CDR to federate with). The Unio and Idem images are PRIVATE:
 # `docker login ghcr.io` first.
 #
-# Opt-in profile `better` (`make up BETTER=1`, on top of `federation`): the CDR of
-# Better, with an OpenSearch of its own. Needs a licence (better/license/) and
-# `docker login hub.better.care`.
+# Opt-in profile `better` (`make up BETTER=1`, on top of `federation`): a second
+# community, with the CDR of Better, an OpenSearch for it, and an Idem of its own.
+# Needs a licence (better/license/) and `docker login hub.better.care`.
 #
 # Everything runs in-cluster — there is no hosted-sandbox mode. The openFHIR engine
 # therefore REQUIRES the vendor license at openfhir/license/openfhir-license.json
@@ -29,6 +29,7 @@
 #   /unio/v1      (federation) Unio validates natively, freshehr realm
 #   /unio/ui, /unio/admin   (federation) Unio console, unio-operators realm
 #   /idem/ui, /idem/admin   (federation) IDEM Admin, idem-operators realm
+#   /idem2/ui, /idem2/admin (better) IDEM Admin of community 2, idem-operators realm
 #   /better/rest/openehr/v1/ (better) validates natively, freshehr realm
 # Get a Bearer token with `make token` (client_credentials, api-client).
 #
@@ -267,14 +268,15 @@ services:
     networks:
       - health-stack
 
-  # ── Idem (PIX manager, profile `federation`) ──────────────────────────────
+  # ── Idem of community 1 (PIX manager, profile `federation`) ───────────────
   # Knows which EHR a patient has in each CDR. No published port: HAPI calls it
   # directly, Unio through nginx's internal https port. Only its admin UI is
   # public, at /idem/ui/.
   # Never run two versions at once: stop the old one before starting the next.
   idem:
     # Private package, like Unio's.
-    image: ghcr.io/syntaric/idem:1.2.0
+    # The anchor is reused by idem2, so there is one tag to bump.
+    image: &idem-image ghcr.io/syntaric/idem:1.2.0
     container_name: freshehr-idem
     profiles: [federation]
     environment:
@@ -282,19 +284,51 @@ services:
       IDEM_POSTGRES_USER: ${IDEM_DB_USER:-idem}
       IDEM_POSTGRES_PASSWORD: ${IDEM_DB_PASS:-idem}
       OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://keycloak:8080/auth/realms/freshehr}
+      # Looks for patients at community 2. The Makefile sets it with BETTER=1.
+      IDEM_DISCOVERY_ENABLED: ${IDEM_DISCOVERY_ENABLED:-false}
+      KC_IDEM_1_CLIENT_SECRET: ${KC_IDEM_1_CLIENT_SECRET:-dev-idem-1-client-secret}
     volumes:
       - ./idem/application.yml:/app/config/application.yml:ro
-    depends_on:
+      # `make certs` makes them. One by one: neither Idem gets the other's key.
+      - ./nginx/certs/internal.crt:/certs/internal.crt:ro
+      - ./idem/certs/gateway.crt:/certs/gateway.crt:ro
+      - ./idem/certs/gateway.key:/certs/gateway.key:ro
+      - ./idem/certs/idem2.crt:/certs/idem2.crt:ro
+    depends_on: &idem-depends-on
       postgres:
         condition: service_healthy
       keycloak:
         condition: service_healthy
-    healthcheck:
+    healthcheck: &idem-healthcheck
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8080/actuator/health"]
       interval: 10s
       timeout: 5s
       retries: 20
       start_period: 60s
+    networks:
+      - health-stack
+
+  # ── Idem of community 2 (organisation C, profile `better`) ────────────────
+  # Knows only C's patients. Community 1's Idem calls it directly on :9443 to find a
+  # patient by name; everything else goes through nginx's internal https port 8444.
+  idem2:
+    image: *idem-image
+    container_name: freshehr-idem2
+    profiles: [better]
+    environment:
+      IDEM_POSTGRES_URL: jdbc:postgresql://postgres:5432/idem2
+      IDEM_POSTGRES_USER: ${IDEM_DB_USER:-idem}
+      IDEM_POSTGRES_PASSWORD: ${IDEM_DB_PASS:-idem}
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://keycloak:8080/auth/realms/freshehr}
+      KC_IDEM_2_CLIENT_SECRET: ${KC_IDEM_2_CLIENT_SECRET:-dev-idem-2-client-secret}
+    volumes:
+      - ./idem/community-2.yml:/app/config/application.yml:ro
+      - ./nginx/certs/internal.crt:/certs/internal.crt:ro
+      - ./idem/certs/idem2.crt:/certs/idem2.crt:ro
+      - ./idem/certs/idem2.key:/certs/idem2.key:ro
+      - ./idem/certs/gateway.crt:/certs/gateway.crt:ro
+    depends_on: *idem-depends-on
+    healthcheck: *idem-healthcheck
     networks:
       - health-stack
 
@@ -558,7 +592,7 @@ services:
       - ./nginx/certs:/etc/nginx/certs:ro
       # What / shows; the Makefile sets the chart's landing.html with FEDERATION=1.
       - ${NGINX_FRONT_PAGE:-./nginx/routes.html}:/usr/share/nginx/html/index.html:ro
-    # Don't list unio/idem/ehrbase2 here: they sit behind a profile, and depending on
+    # Don't list unio/idem/idem2/ehrbase2 here: they sit behind a profile, and depending on
     # them would stop the default stack from starting.
     depends_on:
       - hapi

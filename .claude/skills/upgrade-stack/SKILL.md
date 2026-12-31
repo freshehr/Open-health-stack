@@ -70,7 +70,8 @@ Run `make versions` and save the table — it is the "before" half of the report
   `docker/unio/application.yml` and the chart's `unio-application.yml.tpl`?
   Changes to its Keycloak realm or to the registry import format?
 - **Idem** (`FEDERATION=1` only): renamed or removed `idem.*` settings in
-  `docker/idem/application.yml` and the chart's `idem-application.yml.tpl`?
+  `docker/idem/application.yml` and `community-2.yml`, and the chart's `idem-application.yml.tpl`
+  and `idem2-application.yml.tpl`?
   Changes to the scopes (`ITI-83`, `ITI-104`) or to how it answers a lookup? HAPI's
   interceptor and Unio both depend on that. Does its changelog say "every node
   stopped", or that the first start migrates the database? Then follow step 12,
@@ -171,9 +172,11 @@ make destroy && make build && make up
    create patients until the new one runs.
 
    ```bash
-   kubectl scale deploy/idem -n health-stack --replicas=0
-   kubectl wait --for=delete pod -l app.kubernetes.io/name=idem -n health-stack --timeout=2m
-   kubectl exec -n health-stack postgres-0 -- pg_dump -U postgres -Fc idem > idem.dump
+   for i in idem idem2; do                               # idem2 only if it runs
+     kubectl scale deploy/$i -n health-stack --replicas=0
+     kubectl wait --for=delete pod -l app.kubernetes.io/name=$i -n health-stack --timeout=2m
+     kubectl exec -n health-stack postgres-0 -- pg_dump -U postgres -Fc $i > $i.dump
+   done
    ```
 
    Helm starts it again. The first start migrates the database;
@@ -181,7 +184,7 @@ make destroy && make build && make up
    dump, and only then deploy the older version.
 
    ```bash
-   kubectl exec -i -n health-stack postgres-0 -- pg_restore -U postgres -d idem --clean --if-exists < idem.dump
+   kubectl exec -i -n health-stack postgres-0 -- pg_restore -U postgres -d idem --clean --if-exists < idem.dump   # and idem2
    ```
 4. **Apply**, and check that every pod has the new image. "No changes" means that the
    version in `Chart.yaml` wasn't bumped.
@@ -190,3 +193,47 @@ make destroy && make build && make up
    terraform -chdir=terraform/envs/hetzner apply
    kubectl get pods -n health-stack -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[*].image
    ```
+
+   **Coming from a chart older than 0.9.0, with Idem and Better?** There, Better's CDR was
+   part of the one community. Now it is a community of its own, with `idem2`. HAPI can't
+   create EHRs in Better any more.
+
+   *Before applying*, save which patients have an EHR in Better. `idem` forgets them after the
+   upgrade, because `idem2` doesn't know them yet. The file holds BSNs: delete it afterwards.
+
+   ```bash
+   kubectl exec -n health-stack postgres-0 -- psql -U postgres -d idem -AtF' ' -c "
+     SELECT p.reg_value, b.value FROM patient p JOIN patient_identifier b ON b.patient_id = p.id
+       AND b.kind <> 'REPLACED' AND b.system = 'http://fhir.nl/fhir/NamingSystem/bsn'
+     WHERE p.status = 'ACTIVE' AND p.reg_system = 'http://better:8080/better/rest/openehr/ehr-id'" > better-patients.txt
+   ```
+
+   Also make a backup of the database `idem` (step 3), and create the database `idem2` with
+   `init-db-idem2.sql.tpl` (chart README, "Turning it on in a running cluster").
+
+   *After applying*, in this order:
+
+   1. Bring both realms up to date (step 2). New in `freshehr`: the scopes `ITI-93` and
+      `ITI-94`, and the clients `org-c-svc`, `idem-1` and `idem-2`. In `idem-operators`: the
+      `/idem2/ui/` addresses of `idem-ui`. The realm files that the cluster has now, secrets
+      included, are in the Secret `keycloak-realm`. Not before applying: until then it holds
+      the old ones.
+   2. Run the commands of "Unio's registry" in the chart README. They move the source
+      `better` to the new community, and define `client_secret` and `D`, used below.
+   3. Report the saved patients to `idem2`, as organisation C. Every line should give a 201. The
+      token is valid for 5 minutes; running it again does no harm (200).
+
+      ```bash
+      TOKEN=$(curl -s "https://$D/auth/realms/freshehr/protocol/openid-connect/token" -d grant_type=client_credentials \
+        -d client_id=org-c-svc -d client_secret="$(client_secret freshehr org-c-svc)" | jq -r .access_token)
+      S=http://better:8080/better/rest/openehr/ehr-id
+      while read -r ehr bsn; do
+        jq -n --arg s "$S" --arg e "$ehr" --arg b "$bsn" '{resourceType: "Patient", active: true, identifier: [
+            {system: $s, value: $e}, {system: "http://fhir.nl/fhir/NamingSystem/bsn", value: $b}]}' |
+          kubectl exec -i -n health-stack deploy/idem2 -c idem -- curl -sS -o /dev/null -w '%{http_code}\n' -X PUT \
+            -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/fhir+json' --data-binary @- \
+            "http://localhost:8080/fhir/Patient?identifier=$S%7C$ehr"
+      done < better-patients.txt
+      ```
+
+   Patients without a BSN aren't in the file. Unio no longer finds their data in Better.

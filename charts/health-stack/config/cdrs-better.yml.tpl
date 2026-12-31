@@ -1,6 +1,7 @@
 
-# Better's CDR (better.enabled=true). A request goes here only when its X-OpenEhrCdr
-# header names `better`.
+# Better's CDR (better.enabled=true). With Idem on, HAPI can't create EHRs in it: they belong to community 2, whose
+# Idem HAPI doesn't report to, so `X-OpenEhrCdr: better` gives a 500. Keep the entry: for a
+# name that isn't here, HAPI stores in the default CDR without a message.
 - id: better
   name: Better CDR
   baseUrl: http://better:8080/better/rest
