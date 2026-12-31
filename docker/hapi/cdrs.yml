@@ -18,9 +18,8 @@
     clientSecret: dev-hapi-svc-secret
     authMethod: basic
 
-# The second EHRbase. It only runs with `make up FEDERATION=1`; without it this
-# entry is unused, because a request goes here only when its X-OpenEhrCdr header
-# names `ehrbase2`.
+# The second EHRbase, the CDR of tenant org-b (application.yml). Only runs with
+# `make up FEDERATION=1`.
 - id: ehrbase2
   name: EHRbase 2 (federation)
   baseUrl: http://ehrbase2:8080/ehrbase2/rest
@@ -31,7 +30,7 @@
     clientSecret: dev-hapi-svc-secret
     authMethod: basic
 
-# Better's CDR. It only runs with `make up BETTER=1`; otherwise unused, like ehrbase2.
+# Better's CDR, that of tenant org-c. Only runs with `make up BETTER=1`.
 - id: better
   name: Better CDR
   baseUrl: http://better:8080/better/rest

@@ -28,14 +28,15 @@
       "rootUrl": "https://localhost",
       "baseUrl": "/idem/ui/",
       "redirectUris": [
-        "https://localhost/idem/ui/"
+        "https://localhost/idem/ui/",
+        "https://localhost/idem2/ui/"
       ],
       "webOrigins": [
         "https://localhost"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://localhost/idem/ui/"
+        "post.logout.redirect.uris": "https://localhost/idem/ui/##https://localhost/idem2/ui/"
       },
       "fullScopeAllowed": true,
       "defaultClientScopes": [

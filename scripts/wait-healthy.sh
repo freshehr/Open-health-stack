@@ -8,7 +8,7 @@
 #
 # Usage: scripts/wait-healthy.sh          (or: make wait)
 #   WAIT_TIMEOUT=300 scripts/wait-healthy.sh   to override the 180s default.
-# FEDERATION=1 also waits for Unio, Idem and ehrbase2, BETTER=1 for Better as well.
+# FEDERATION=1 also waits for Unio, Idem and ehrbase2, BETTER=1 for Better and idem2 as well.
 # On a FRESH hades volume (first boot / after make destroy) run with
 # WAIT_TIMEOUT=420: hades downloads + indexes its FHIR packages before serving.
 set -u
@@ -53,12 +53,19 @@ wait_for "hapi /fhir/metadata"     200 -H "Authorization: Bearer $TOKEN" "$EDGE/
 wait_for "hades /terminology metadata" 200 -H "Authorization: Bearer $TOKEN" "$EDGE/terminology/fhir/metadata"
 
 if [ "${FEDERATION:-}" = 1 ]; then
+  # Not there until hapi-tenants made them.
+  for tenant in org-a org-b $([ "${BETTER:-}" != 1 ] || echo org-c); do
+    wait_for "hapi tenant $tenant"   200 -H "Authorization: Bearer $TOKEN" "$EDGE/fhir/$tenant/Patient?_summary=count"
+  done
   # Idem has no route from the host, so ask through nginx's internal https port.
   # Its /metadata is public. (`wait_for` runs whatever `curl` is.)
   curl() { docker exec freshehr-nginx curl "$@"; }
   wait_for "idem /fhir/metadata"   200 https://nginx:8443/fhir/metadata
-  # Better's health isn't published either.
-  [ "${BETTER:-}" != 1 ] || wait_for "better /health" 200 http://better:8080/better/health
+  if [ "${BETTER:-}" = 1 ]; then
+    wait_for "idem2 /fhir/metadata" 200 https://nginx:8444/fhir/metadata
+    # Better's health isn't published either.
+    wait_for "better /health"      200 http://better:8080/better/health
+  fi
   unset -f curl
   wait_for "ehrbase2 /rest/status" 200 -H "Authorization: Bearer $TOKEN" "$EDGE/ehrbase2/rest/status"
   # The console's config is public and served by Unio itself, so a 200 means Unio is up.

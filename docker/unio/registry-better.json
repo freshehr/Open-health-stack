@@ -2,13 +2,24 @@
   "organisations": [
     { "id": "freshehr-c", "name": "Organisation C (Better)" }
   ],
-  "communities": [],
+  "communities": [
+    {
+      "communityId": "community-2",
+      "name": "Community 2 (organisation C)",
+      "home": false,
+      "patientIdDomain": "urn:oid:2.999.2.1",
+      "fhirBaseUrl": "https://nginx:8444/fhir",
+      "oauthClientId": "unio",
+      "oauthTokenEndpoint": "https://nginx:8443/auth/realms/freshehr/protocol/openid-connect/token",
+      "oauthScope": "ITI-83"
+    }
+  ],
   "nodes": [
     {
       "nodeId": "better",
       "systemId": "default",
       "organisationId": "freshehr-c",
-      "communityId": "freshehr",
+      "communityId": "community-2",
       "product": "Better CDR",
       "version": null
     }

@@ -41,6 +41,7 @@
   /unio/v1 → Unio federated queries · /unio/ui/ → Unio console (user admin@unio)
 {{- if .Values.idem.console.enabled }}
   /idem/ui/ → IDEM Admin (user admin@idem)
+{{- if .Values.better.enabled }} · /idem2/ui/ → the one of community 2 (same user){{ end }}
 {{- end }}
 
   Idem's FHIR API (patient lookup for Unio) is only reachable inside the cluster.

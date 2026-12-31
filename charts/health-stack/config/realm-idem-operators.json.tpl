@@ -28,14 +28,15 @@
       "rootUrl": "https://__DOMAIN__",
       "baseUrl": "/idem/ui/",
       "redirectUris": [
-        "https://__DOMAIN__/idem/ui/"
+        "https://__DOMAIN__/idem/ui/",
+        "https://__DOMAIN__/idem2/ui/"
       ],
       "webOrigins": [
         "https://__DOMAIN__"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://__DOMAIN__/idem/ui/"
+        "post.logout.redirect.uris": "https://__DOMAIN__/idem/ui/##https://__DOMAIN__/idem2/ui/"
       },
       "fullScopeAllowed": true,
       "defaultClientScopes": [

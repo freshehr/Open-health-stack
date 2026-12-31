@@ -81,6 +81,8 @@ row hades         "freshehr/hades"               "ghcr.io/freshehr/hades"
 # These two only run with FEDERATION=1, so RUNNING is usually empty.
 row unio          "syntaric/unio"                "ghcr.io/syntaric/unio"
 row idem          "syntaric/idem"                "ghcr.io/syntaric/idem"
+# Makes HAPI's tenants, with FEDERATION=1.
+row curl          "curlimages/curl"              "curlimages/curl"
 # These two only run with BETTER=1.
 row better        "platform/ehr-standalone"      "hub.better.care/oci-private/better/platform/ehr-standalone"
 row better-index  "opensearchproject/opensearch" "opensearchproject/opensearch"

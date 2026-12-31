@@ -1,6 +1,5 @@
 
-# Better's CDR (better.enabled=true). A request goes here only when its X-OpenEhrCdr
-# header names `better`.
+# Better's CDR (better.enabled=true), that of tenant org-c.
 - id: better
   name: Better CDR
   baseUrl: http://better:8080/better/rest

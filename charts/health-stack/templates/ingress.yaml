@@ -404,6 +404,15 @@ spec:
                 name: idem
                 port:
                   name: http
+          {{- if .Values.better.enabled }}
+          - path: /idem2/((?:ui|admin)(?:/.*)?)$
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: idem2
+                port:
+                  name: http
+          {{- end }}
 {{- end }}
 ---
 {{- if and .Values.ingress.enabled .Values.landing.enabled }}

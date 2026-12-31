@@ -1,4 +1,14 @@
 {{- if .Values.hapi.enabled }}
+{{- /*
+With Idem, HAPI has a tenant per organisation (config/application.yml.tpl): the profiles say which,
+and the Job at the end makes them. The number is what HAPI stores with every resource of the tenant.
+*/ -}}
+{{- $profiles := list }}{{ $tenants := list }}
+{{- if .Values.idem.enabled }}
+{{- $profiles = append $profiles "federation" }}{{ $tenants = append $tenants "1:org-a" }}
+{{- if .Values.ehrbase2.enabled }}{{ $profiles = append $profiles "ehrbase2" }}{{ $tenants = append $tenants "2:org-b" }}{{ end }}
+{{- if .Values.better.enabled }}{{ $profiles = append $profiles "better" }}{{ $tenants = append $tenants "3:org-c" }}{{ end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,6 +41,10 @@ spec:
             - name: http
               containerPort: 8080
           env:
+            {{- with $profiles }}
+            - name: SPRING_PROFILES_ACTIVE
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- range $k, $v := .Values.hapi.env }}
             - name: {{ $k }}
               value: {{ $v | quote }}
@@ -94,4 +108,53 @@ spec:
       {{- if and (eq .Values.hapi.service.type "NodePort") .Values.hapi.service.nodePort }}
       nodePort: {{ .Values.hapi.service.nodePort }}
       {{- end }}
+{{- if $tenants }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hapi-tenants
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "hapi-tenants") | nindent 4 }}
+data:
+  create-tenants.sh: |-
+{{ .Files.Get "config/create-tenants.sh" | indent 4 }}
+---
+# After every install and upgrade. Makes the tenants that are missing. Helm waits for it, so
+# its --timeout has to be longer than the 10 minutes in the script.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: hapi-tenants
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "hapi-tenants") | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "health-stack.componentLabels" (dict "ctx" . "name" "hapi-tenants") | nindent 8 }}
+    spec:
+      {{- include "health-stack.scheduling" . | nindent 6 }}
+      restartPolicy: Never
+      containers:
+        - name: create-tenants
+          image: {{ include "health-stack.image" (dict "image" .Values.hapi.tenantsImage) | quote }}
+          command:
+            - sh
+            - /scripts/create-tenants.sh
+            - http://hapi:{{ .Values.hapi.service.port }}/fhir
+            {{- toYaml $tenants | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: hapi-tenants
+{{- end }}
 {{- end }}

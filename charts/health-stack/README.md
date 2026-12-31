@@ -42,10 +42,11 @@ and the init SQL. Give it the same ones under `secrets.values`, in a values file
 ```bash
 helm upgrade --install health-stack charts/health-stack -n health-stack \
   -f charts/health-stack/values-hetzner.yaml -f <your values>.yaml \
-  --set ingress.host=health.example.com
+  --set ingress.host=health.example.com --timeout 15m
 
 # or on kind / minikube:
-helm upgrade --install health-stack charts/health-stack -n health-stack -f charts/health-stack/values-dev.yaml
+helm upgrade --install health-stack charts/health-stack -n health-stack \
+  -f charts/health-stack/values-dev.yaml --timeout 15m
 ```
 
 With `secrets.create: true` the chart makes the Secrets itself from `secrets.values`. Terraform uses that with generated
@@ -83,7 +84,8 @@ done
 
 Unio has no CDRs until its registry is loaded. The registry must have each CDR's own `system_id`, and the address of Idem
 differs from compose, so these commands read both from the cluster and adapt
-[`docker/unio/registry.json`](../../docker/unio/registry.json). Run them again after changing that file.
+[`docker/unio/registry.json`](../../docker/unio/registry.json) and, for the second community,
+[`registry-better.json`](../../docker/unio/registry-better.json). Run them again after changing a file.
 
 ```bash
 secret() { kubectl get secret "$1" -n health-stack -o json | jq -r --arg k "$2" '.data[$k] | @base64d'; }
@@ -94,22 +96,21 @@ SYSTEM2=$(kubectl get deploy ehrbase2 -n health-stack -o json |
 TOKEN=$(curl -s "https://$D/auth/realms/unio-operators/protocol/openid-connect/token" \
   -d grant_type=client_credentials -d client_id=unio-registry \
   -d client_secret="$(client_secret unio-operators unio-registry)" | jq -r .access_token)
-REGISTRY=$(jq --arg s1 "$SYSTEM1" --arg s2 "$SYSTEM2" '(.nodes[] | select(.nodeId=="ehrbase")).systemId = $s1
-  | (.nodes[] | select(.nodeId=="ehrbase2")).systemId = $s2
-  | .communities[] |= (.fhirBaseUrl |= sub("//nginx:"; "//idem:") | .oauthTokenEndpoint |= sub("//nginx:"; "//idem:"))' \
-  docker/unio/registry.json)
 
-echo "$REGISTRY" | curl -sS -X POST "https://$D/unio/admin/registry/import" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' --data-binary @- -w '\n%{http_code}\n'
+for file in registry registry-better; do                  # registry-better only with better.enabled
+  REGISTRY=$(jq --arg s1 "$SYSTEM1" --arg s2 "$SYSTEM2" '(.nodes[] | select(.nodeId=="ehrbase")).systemId = $s1
+    | (.nodes[] | select(.nodeId=="ehrbase2")).systemId = $s2
+    | .communities[] |= (.fhirBaseUrl |= (sub("//nginx:8443"; "//idem:8443") | sub("//nginx:8444"; "//idem2:8443"))
+      | .oauthTokenEndpoint |= sub("//nginx:"; "//idem:"))' "docker/unio/$file.json")
 
-# An import can't contain secrets. Without this one Unio can't ask Idem, and finds no patients.
-echo "$REGISTRY" | jq --arg s "$(client_secret freshehr unio)" '.communities[0] + {oauthClientSecret: $s}' |
-  curl -sS -X PUT "https://$D/unio/admin/registry/communities/freshehr" -H "Authorization: Bearer $TOKEN" \
-    -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}\n'
+  echo "$REGISTRY" | curl -sS -X POST "https://$D/unio/admin/registry/import" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' --data-binary @- -w '\n%{http_code}\n'
 
-# Only with better.enabled:
-curl -sS -X POST "https://$D/unio/admin/registry/import" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' --data-binary @docker/unio/registry-better.json -w '\n%{http_code}\n'
+  # An import can't contain secrets. Without this one Unio can't ask that Idem, and finds none of its patients.
+  echo "$REGISTRY" | jq --arg s "$(client_secret freshehr unio)" '.communities[0] + {oauthClientSecret: $s}' |
+    curl -sS -X PUT "https://$D/unio/admin/registry/communities/$(echo "$REGISTRY" | jq -r '.communities[0].communityId')" \
+      -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @- -o /dev/null -w '%{http_code}\n'
+done
 ```
 
 ## Routing and authentication
@@ -124,7 +125,7 @@ ingress-nginx annotations apply to a whole Ingress, so routes with different nee
 | `health-stack-openfhir` | `/openfhir` | openFHIR | openFHIR; `/openfhir/health` is public |
 | `health-stack-auth` | `/auth`, `/oauth2` | Keycloak, oauth2-proxy | public |
 | `health-stack-unio` | `/unio/v1`, `/unio/ui`, `/unio/admin` | Unio | Unio |
-| `health-stack-idem` | `/idem/ui`, `/idem/admin` | IDEM Admin | Idem |
+| `health-stack-idem` | `/idem/ui`, `/idem/admin`, `/idem2/ui`, `/idem2/admin` | IDEM Admin of each community | Idem |
 | `health-stack-landing` | `/` only | front page | public |
 
 - **HAPI and hades have no authentication of their own**, so never turn `ingress.auth.enabled` off on a public host: an open
@@ -133,7 +134,8 @@ ingress-nginx annotations apply to a whole Ingress, so routes with different nee
 - `health-stack-idem` writes no access log, because a request can have a BSN in its query.
 - **The issuer** of all tokens is `https://<ingress.host>/auth/realms/freshehr`. The services look it up through the load
   balancer and restart until Keycloak and DNS are reachable.
-- Inside the cluster, HAPI calls the CDRs, openFHIR and Idem with tokens of `hapi-svc`.
+- Inside the cluster, HAPI calls the CDRs and openFHIR with tokens of `hapi-svc`, and Idem with those of the organisation whose
+  patient it is (`org-a-svc`, `org-b-svc`, `org-c-svc`).
 
 Clients, roles and scopes are described in the [repo README](../../README.md#authentication).
 
@@ -157,9 +159,9 @@ Clients, roles and scopes are described in the [repo README](../../README.md#aut
 | `hades.env.JAVA_OPTS` | `-Xmx1g` (Hetzner: `-Xmx2g`) | heap; use 2 GB with SNOMED CT |
 | `unio.enabled`, `idem.enabled`, `ehrbase2.enabled` | `false` (Hetzner: `true`) | [federation](#federation) |
 | `ehrbase2.nodeName` | `""` | its openEHR `system_id`; empty means `ehrbase2.<ingress.host>` |
-| `idem.console.enabled` | `false` (Hetzner, dev: `true`) | IDEM Admin at `/idem/ui/` |
+| `idem.console.enabled` | `false` (Hetzner, dev: `true`) | IDEM Admin at `/idem/ui/` and `/idem2/ui/` |
 | `unio.diagnostics.*` | `false` (Hetzner, dev: `true`) | [demo tools](#demo-tools) |
-| `better.enabled` | `false` (Hetzner: `true`) | [Better's CDR](#betters-cdr) |
+| `better.enabled` | `false` (Hetzner: `true`) | [Better's CDR](#betters-cdr) and, with Idem on, a second community |
 | `landing.enabled` | `false` (Hetzner: `true`) | front page at `/`; needs federation and IDEM Admin |
 | `secrets.create` | `false` | create the Secrets from `secrets.values` |
 
@@ -179,6 +181,10 @@ What Unio, Idem and the second EHRbase do is described in the [repo README](../.
 
 - `unio.enabled` needs `idem.enabled`. With Idem on, HAPI reports every EHR to it, and can't create patients or store openEHR
   data while it is down.
+- With `idem.enabled`, HAPI has a tenant per organisation: `/fhir/org-a`, and with `ehrbase2.enabled` and `better.enabled` also
+  `org-b` and `org-c`. The Job `hapi-tenants` makes them after every install and upgrade. It waits up to
+  10 minutes for HAPI, and Helm waits for the Job; if that fails, `kubectl logs -n health-stack job/hapi-tenants` says why. Applications next to the stack need
+  the tenant in their FHIR address: `upstreams.fhirBase: http://hapi:8080/fhir/org-a` for freshehr-nictiz-ui.
 - The images of Unio and Idem are private. Create a pull secret from a GitHub token (classic) with the `read:packages`
   scope, and name it in `imagePullSecrets`. It replaces a pull secret of the service account on every pod.
 
@@ -188,10 +194,11 @@ What Unio, Idem and the second EHRbase do is described in the [repo README](../.
   ```
 
 - Unio only calls Idem over https. An nginx container in Idem's pod provides that, with a certificate from cert-manager that
-  only Unio trusts.
+  only Unio and the other Idem trust.
 - The three services need about 1.8 GB of memory together.
 
-The consoles are at `/unio/ui/` (user `admin@unio`) and `/idem/ui/` (user `admin@idem`). Terraform has their passwords as
+The consoles are at `/unio/ui/` (user `admin@unio`) and `/idem/ui/` (user `admin@idem`, also
+for `/idem2/ui/`). Terraform has their passwords as
 `unio_admin_password` and `idem_admin_password` in `terraform output -json credentials`.
 
 **IDEM Admin shows and changes every patient record**, with one password, on the internet. Set `idem.console.enabled: false`
@@ -199,7 +206,11 @@ before real patient data comes in. All consoles share one host, so a script inje
 
 ### Better's CDR
 
-`better.enabled` adds Better's EHR Server and an OpenSearch, together about 2.5 GB of memory. It works without Unio too.
+`better.enabled` adds Better's EHR Server and an OpenSearch, together about 2.5 GB of memory. It works without Unio too. With
+`idem.enabled` it is a [community of its own](../../README.md#a-second-community-with-betters-cdr), with a second Idem (`idem2`,
+about 600 MB, set up like the first one through `idem.*`). The two talk inside the cluster only: `idem2` answers patient
+discovery on port 9443, to the client certificate that cert-manager makes for `idem`.
+
 Create its two Secrets **before** you turn it on, or its pod doesn't start:
 
 ```bash
@@ -211,8 +222,8 @@ kubectl create secret docker-registry better-pull -n health-stack \
 
 Its openEHR `system_id` is always `default`; no setting changes it.
 
-To remove it, set `better.enabled: false` and set the source `better` to excluded in the Unio console. Its database and the
-volume of its OpenSearch stay until you delete them.
+To remove it, set `better.enabled: false` and set the source `better` to excluded in the Unio console. Its database, the one of
+`idem2` and the volume of its OpenSearch stay until you delete them.
 
 ### Demo tools
 
@@ -228,11 +239,19 @@ has a playground for queries, and can make a CDR look slow or broken.
 
 The databases are only created on an empty Postgres volume. If a part was off during the first install, create its database
 **before** you turn it on, from `init-db-unio`, `init-db-idem`, `init-db-ehrbase2` or `init-db-better` in
-[`config/`](config/). For example for Idem, where `PW` is `IDEM_POSTGRES_PASSWORD`:
+[`config/`](config/). With both Idem and Better, `init-db-idem2` as well. For example for Idem, where `PW` is `IDEM_POSTGRES_PASSWORD`:
 
 ```bash
 sed "s/__IDEM_DB_PASS__/$PW/" charts/health-stack/config/init-db-idem.sql.tpl |
   kubectl exec -i -n health-stack postgres-0 -- psql -v ON_ERROR_STOP=1 -U postgres
+```
+
+With `idem.enabled`, patients that HAPI already has belong to no organisation, and HAPI doesn't show them. **After** turning it
+on, this moves them to organisation A, with their ids and their EHRs in EHRbase:
+
+```bash
+kubectl exec -i -n health-stack postgres-0 -- psql -v ON_ERROR_STOP=1 -U postgres -d hapi < scripts/patients-to-org-a.sql
+kubectl rollout restart deploy/hapi -n health-stack
 ```
 
 ## Operations
@@ -291,7 +310,8 @@ All tokens become invalid, because the host is in their issuer.
    }
    add_urls freshehr       oauth2-proxy /oauth2/callback
    add_urls unio-operators unio-ui      '/unio/ui/*'
-   add_urls idem-operators idem-ui      /idem/ui/      # the last two only with federation
+   add_urls idem-operators idem-ui      /idem/ui/      # this and the one above only with federation
+   add_urls idem-operators idem-ui      /idem2/ui/     # only with Better as well
    ```
 
 4. **Read `terraform plan`, then apply.** `SERVER_NODENAME` must not change. If the apply times out while the certificate is

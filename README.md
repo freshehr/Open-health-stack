@@ -51,7 +51,7 @@ flowchart LR
 - **Keycloak** issues all tokens, and **oauth2-proxy** checks them at the edge for the services that can't do it themselves.
 
 Optional, see [Federation](#federation): **Unio** (one query over several CDRs), **Idem** (which EHR a patient has in each
-CDR), a second EHRbase, and Better's CDR.
+CDR), a second EHRbase, and a second community with Better's CDR.
 
 How a real application uses all this is described in [docs/demo-ehr-flows.md](docs/demo-ehr-flows.md).
 
@@ -114,8 +114,10 @@ Everything uses tokens of the Keycloak realm `freshehr`, which is imported from
 | Client | Used by |
 |---|---|
 | `api-client` | external callers and `make token`; may request every openFHIR scope |
-| `hapi-svc` | HAPI, for its calls to the CDRs, openFHIR (`openfhir.map`) and Idem (`ITI-83`, `ITI-104`) |
+| `hapi-svc` | HAPI, for its calls to the CDRs and openFHIR (`openfhir.map`) |
 | `unio` | Unio's patient lookups in Idem (`ITI-83`) |
+| `org-a-svc`, `org-b-svc`, `org-c-svc` | HAPI, for the patients of each organisation in Idem (`ITI-83`, `ITI-104`); only with `FEDERATION=1`, C only with `BETTER=1` |
+| `idem-1`, `idem-2` | the Idem of each community, for its calls to the other (`ITI-83` and `ITI-94`; `ITI-93`); only with `BETTER=1` |
 | `oauth2-proxy` | the check at the edge; also the audience of every service token |
 
 - **openFHIR's scopes must be requested**: `opt.*`, `fc.*` and `conceptmap.*` (each `c`, `r`, `u` or `d`), `openfhir.map`
@@ -140,6 +142,17 @@ Off by default. `FEDERATION=1` adds three services:
 - **Idem**, a patient identity (PIX) manager. It knows which EHR a patient has in each CDR.
 - **ehrbase2**, a second EHRbase, so that there is something to federate.
 
+It also splits HAPI into **organisations**. Each has its own patients and its own CDR, and sees nothing of the others:
+
+| Organisation | Its patients | Its CDR |
+|---|---|---|
+| A | `/fhir/org-a/Patient` | EHRbase |
+| B | `/fhir/org-b/Patient` | EHRbase 2 |
+| C (`BETTER=1`) | `/fhir/org-c/Patient` | Better |
+
+They are HAPI tenants, which saves running a HAPI for each. An address without one, such as `/fhir/Patient`, answers 400.
+Every token gets into all three: tenants keep the data apart, not the callers.
+
 The images of Unio and Idem are private. Log in with a GitHub token that has the `read:packages` scope, and pass
 `FEDERATION=1` to every command:
 
@@ -160,38 +173,50 @@ make verify FEDERATION=1
 | `/idem/admin/` | API of IDEM Admin | token of the realm `idem-operators` |
 | `/ehrbase2` | second EHRbase | `freshehr` token |
 | `/better/rest/openehr/v1/` | Better's CDR (`BETTER=1`) | `freshehr` token |
+| `/idem2/ui/`, `/idem2/admin/` | IDEM Admin of the second community (`BETTER=1`) | as for `/idem` |
 
-Create a patient with an EHR in both CDRs, then query both by BSN:
+Register the same person at both organisations, then query both CDRs by BSN:
 
 ```bash
-curl -k -X POST https://localhost/fhir/Patient \
-  -H "Authorization: Bearer $(make token)" -H 'Content-Type: application/fhir+json' \
-  -H 'X-OpenEhrCdr: local,ehrbase2' \
-  -d '{"resourceType":"Patient","identifier":[{"system":"http://fhir.nl/fhir/NamingSystem/bsn","value":"999990020"}],"name":[{"family":"Test"}]}'
+for org in org-a org-b; do
+  curl -k -X POST https://localhost/fhir/$org/Patient \
+    -H "Authorization: Bearer $(make token)" -H 'Content-Type: application/fhir+json' \
+    -d '{"resourceType":"Patient","identifier":[{"system":"http://fhir.nl/fhir/NamingSystem/bsn","value":"999990020"}],"name":[{"family":"Test"}]}'
+done
 
 curl -k -X POST https://localhost/unio/v1/query/aql \
   -H "Authorization: Bearer $(make token)" -H 'Content-Type: application/json' \
   -d "{\"q\":\"SELECT c/uid/value AS uid FROM EHR e CONTAINS COMPOSITION c WHERE e/ehr_status/subject/external_ref/id/value = '999990020'\"}"
 ```
 
-`rows` stays empty until data is stored for the patient; `meta.federation` shows which CDRs were queried. The header
-`X-OpenEhrCdr` says where HAPI stores: `local` (the default), `ehrbase2` or `better`.
+`rows` stays empty until data is stored for the patient; `meta.federation` shows which CDRs were queried.
 
-**How Unio finds a patient.** A patient has a different `ehr_id` in each CDR. HAPI reports every EHR it creates to Idem,
-together with the patient's BSN, and Unio asks Idem for the EHRs that go with a BSN.
+**How Unio finds a patient.** The person above is two patients in HAPI, each with an EHR in another CDR. HAPI reports every
+EHR it creates to Idem, together with the patient's BSN, name, birth date and gender. Idem links the two by the BSN, and
+Unio asks it for the EHRs that go with a BSN.
 
 - While Idem is down, HAPI can't create patients or store openEHR data (it answers 500 and leaves nothing behind), and Unio
   answers 424.
 - Unio remembers a lookup for a minute, so a corrected BSN takes that long to have effect.
-- Patients created while the stack ran without Idem are reported the first time data is stored for them. Until then Unio
-  can't find them.
-- HAPI reports no names, so IDEM Admin finds patients by BSN or another identifier.
+- Patients created while the stack ran without federation belong to no organisation, and HAPI doesn't show them. This
+  moves them to organisation A, with their ids and their EHRs in EHRbase:
+
+  ```bash
+  docker exec -i freshehr-postgres psql -U postgres -d hapi < scripts/patients-to-org-a.sql && docker restart freshehr-hapi
+  ```
+
+  Unio finds each of them by BSN once data is stored for them again. By their patient id it often can't: it refuses an id as
+  short as the ones HAPI gave them (`FED_IDENTIFIER_HYGIENE`). With federation, new patients get longer ones.
+- An organisation reports only its own EHRs to Idem, and only Unio and the organisation itself are told an EHR id
+  (`source-client-id` and `release-to` in [`idem/application.yml`](docker/idem/application.yml)).
+- HAPI doesn't report it when a patient is deleted. Idem keeps them until somebody removes them there.
 - Idem's FHIR API has no public route. Unio only calls it over https, through an unpublished port of nginx. nginx logs the
   requests to Idem without their query, because a lookup has the BSN in it.
 
-### Better's CDR
+### A second community, with Better's CDR
 
-`BETTER=1` adds a third CDR, from another vendor, with an OpenSearch of its own. It includes `FEDERATION=1`. You need a
+`BETTER=1` adds a second community: organisation C, with Better's CDR (which has an OpenSearch of its own) and an Idem that
+knows only C's patients. Community 1 is organisations A (EHRbase) and B (EHRbase 2). It includes `FEDERATION=1`. You need a
 licence from Better and a login for their registry.
 
 ```bash
@@ -203,6 +228,17 @@ make template BETTER=1 && make bootstrap
 make unio-registry BETTER=1
 make verify BETTER=1
 ```
+
+**How a patient of C is found.** Unio asks the Idem of each community, and starts from community 1.
+
+- With a BSN, both Idems know the patient by it. They don't need each other.
+- Without one, Unio can ask with a patient id of community 1. That community's Idem then looks at community 2 for somebody with
+  the same name, birth date and gender (IHE XCPD). If there is exactly one, it keeps their identifiers there, but no name or
+  address, and follows changes from then on: when C deletes the patient, Unio no longer finds them.
+- The first search after a start takes about two seconds, which is as long as Idem waits. If C is missing from the answer, ask
+  again.
+
+About Better's CDR:
 
 - Better takes its rights from the token. The role `USER` contains its roles for reading, writing and querying. Its own
   accounts and its admin console are switched off.
@@ -231,7 +267,7 @@ imported terminology.
 ## Database topology
 
 All services share **one Postgres**, each with its own database: `ehrbase`, `hapi`, `openfhir` and `keycloak`, and for
-federation `unio`, `idem`, `ehrbase2` and `better`. They are created on an empty volume by
+federation `unio`, `idem`, `idem2`, `ehrbase2` and `better`. They are created on an empty volume by
 [`init-db.sql`](docker/ehrbase/init-db.sql). The image must stay `ehrbase/ehrbase-v2-postgres`, which has the extensions and
 roles EHRbase needs.
 

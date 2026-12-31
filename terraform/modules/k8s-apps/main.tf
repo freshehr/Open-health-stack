@@ -90,6 +90,26 @@ variable "kc_unio_client_secret" {
   type      = string
   sensitive = true
 }
+variable "kc_org_a_svc_secret" {
+  type      = string
+  sensitive = true
+}
+variable "kc_org_b_svc_secret" {
+  type      = string
+  sensitive = true
+}
+variable "kc_org_c_svc_secret" {
+  type      = string
+  sensitive = true
+}
+variable "kc_idem_1_client_secret" {
+  type      = string
+  sensitive = true
+}
+variable "kc_idem_2_client_secret" {
+  type      = string
+  sensitive = true
+}
 variable "oauth2_proxy_client_secret" {
   type      = string
   sensitive = true
@@ -344,6 +364,26 @@ resource "helm_release" "health_stack" {
   set_sensitive {
     name  = "secrets.values.keycloak.UNIO_CLIENT_SECRET"
     value = var.kc_unio_client_secret
+  }
+  set_sensitive {
+    name  = "secrets.values.keycloak.ORG_A_SVC_SECRET"
+    value = var.kc_org_a_svc_secret
+  }
+  set_sensitive {
+    name  = "secrets.values.keycloak.ORG_B_SVC_SECRET"
+    value = var.kc_org_b_svc_secret
+  }
+  set_sensitive {
+    name  = "secrets.values.keycloak.ORG_C_SVC_SECRET"
+    value = var.kc_org_c_svc_secret
+  }
+  set_sensitive {
+    name  = "secrets.values.keycloak.IDEM_1_CLIENT_SECRET"
+    value = var.kc_idem_1_client_secret
+  }
+  set_sensitive {
+    name  = "secrets.values.keycloak.IDEM_2_CLIENT_SECRET"
+    value = var.kc_idem_2_client_secret
   }
   set_sensitive {
     name  = "secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET"

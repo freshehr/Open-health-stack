@@ -6,7 +6,7 @@
   "communities": [
     {
       "communityId": "freshehr",
-      "name": "freshEHR",
+      "name": "Community 1 (organisations A and B)",
       "home": true,
       "fhirBaseUrl": "https://nginx:8443/fhir",
       "oauthClientId": "unio",

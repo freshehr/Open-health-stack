@@ -44,7 +44,7 @@ jobs:
           # Same dummy secrets as the render step below — without them lint emits
           # "missing required values" warnings per invocation, which is
           # noise that would hide a real one. See that step for why they exist.
-          DUMMY='--set secrets.values.keycloak.API_CLIENT_SECRET=ci --set secrets.values.keycloak.HAPI_SVC_SECRET=ci --set secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET=ci --set secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_PASSWORD=ci --set secrets.values.keycloak.KC_DB_PASSWORD=ci --set secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET=ci --set secrets.values.keycloak.UNIO_CLIENT_SECRET=ci --set secrets.values.idem.IDEM_POSTGRES_PASSWORD=ci --set secrets.values.idem.ADMIN_PASSWORD=ci --set secrets.values.unio.UNIO_DB_PASS=ci --set secrets.values.unio.UNIO_REGISTRY_SECRET_KEY=ci --set secrets.values.unio.UNIO_REF_HASH_SECRET=ci --set secrets.values.unio.ADMIN_PASSWORD=ci --set secrets.values.unio.REGISTRY_CLIENT_SECRET=ci --set secrets.values.better.DB_PASS=ci'
+          DUMMY='--set secrets.values.keycloak.API_CLIENT_SECRET=ci --set secrets.values.keycloak.HAPI_SVC_SECRET=ci --set secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET=ci --set secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_PASSWORD=ci --set secrets.values.keycloak.KC_DB_PASSWORD=ci --set secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET=ci --set secrets.values.keycloak.UNIO_CLIENT_SECRET=ci --set secrets.values.keycloak.ORG_A_SVC_SECRET=ci --set secrets.values.keycloak.ORG_B_SVC_SECRET=ci --set secrets.values.keycloak.ORG_C_SVC_SECRET=ci --set secrets.values.keycloak.IDEM_1_CLIENT_SECRET=ci --set secrets.values.keycloak.IDEM_2_CLIENT_SECRET=ci --set secrets.values.idem.IDEM_POSTGRES_PASSWORD=ci --set secrets.values.idem.ADMIN_PASSWORD=ci --set secrets.values.unio.UNIO_DB_PASS=ci --set secrets.values.unio.UNIO_REGISTRY_SECRET_KEY=ci --set secrets.values.unio.UNIO_REF_HASH_SECRET=ci --set secrets.values.unio.ADMIN_PASSWORD=ci --set secrets.values.unio.REGISTRY_CLIENT_SECRET=ci --set secrets.values.better.DB_PASS=ci'
           helm lint "$CHART_DIR" $DUMMY
           for f in hetzner dev; do
             echo "── lint values-$f ──"
@@ -56,7 +56,7 @@ jobs:
           set -e
           # DUMMY keycloak secrets are required for any render to succeed:
           # configmaps.yaml renders cdrs.yml (hapi-svc client secret) and
-          # keycloak.yaml renders the realm import (all four client secrets),
+          # keycloak.yaml renders the realm import (all client secrets),
           # and values-hetzner.yaml turns on Unio and Idem with secrets of their own,
           # each behind `required`; values-hetzner.yaml additionally blanks the
           # dev defaults so a bare hetzner render fails loudly. Terraform always
@@ -66,7 +66,7 @@ jobs:
           #
           # The values are meaningless and never leave this runner; they exist
           # so the templates can be exercised at all.
-          DUMMY='--set secrets.values.keycloak.API_CLIENT_SECRET=ci --set secrets.values.keycloak.HAPI_SVC_SECRET=ci --set secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET=ci --set secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_PASSWORD=ci --set secrets.values.keycloak.KC_DB_PASSWORD=ci --set secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET=ci --set secrets.values.keycloak.UNIO_CLIENT_SECRET=ci --set secrets.values.idem.IDEM_POSTGRES_PASSWORD=ci --set secrets.values.idem.ADMIN_PASSWORD=ci --set secrets.values.unio.UNIO_DB_PASS=ci --set secrets.values.unio.UNIO_REGISTRY_SECRET_KEY=ci --set secrets.values.unio.UNIO_REF_HASH_SECRET=ci --set secrets.values.unio.ADMIN_PASSWORD=ci --set secrets.values.unio.REGISTRY_CLIENT_SECRET=ci --set secrets.values.better.DB_PASS=ci'
+          DUMMY='--set secrets.values.keycloak.API_CLIENT_SECRET=ci --set secrets.values.keycloak.HAPI_SVC_SECRET=ci --set secrets.values.keycloak.OAUTH2_PROXY_CLIENT_SECRET=ci --set secrets.values.keycloak.KC_BOOTSTRAP_ADMIN_PASSWORD=ci --set secrets.values.keycloak.KC_DB_PASSWORD=ci --set secrets.values.keycloak.OAUTH2_PROXY_COOKIE_SECRET=ci --set secrets.values.keycloak.UNIO_CLIENT_SECRET=ci --set secrets.values.keycloak.ORG_A_SVC_SECRET=ci --set secrets.values.keycloak.ORG_B_SVC_SECRET=ci --set secrets.values.keycloak.ORG_C_SVC_SECRET=ci --set secrets.values.keycloak.IDEM_1_CLIENT_SECRET=ci --set secrets.values.keycloak.IDEM_2_CLIENT_SECRET=ci --set secrets.values.idem.IDEM_POSTGRES_PASSWORD=ci --set secrets.values.idem.ADMIN_PASSWORD=ci --set secrets.values.unio.UNIO_DB_PASS=ci --set secrets.values.unio.UNIO_REGISTRY_SECRET_KEY=ci --set secrets.values.unio.UNIO_REF_HASH_SECRET=ci --set secrets.values.unio.ADMIN_PASSWORD=ci --set secrets.values.unio.REGISTRY_CLIENT_SECRET=ci --set secrets.values.better.DB_PASS=ci'
 
           # Render must produce valid, non-empty YAML for both openFHIR modes and
           # for each per-cloud values file.

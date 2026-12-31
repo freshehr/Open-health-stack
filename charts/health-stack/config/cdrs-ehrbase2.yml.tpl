@@ -1,6 +1,6 @@
 
-# The second EHRbase (ehrbase2.enabled=true). A request goes here only when its
-# X-OpenEhrCdr header names `ehrbase2`.
+# The second EHRbase (ehrbase2.enabled=true), the CDR of tenant org-b. Without Idem there are
+# no tenants, and a request goes here only when its X-OpenEhrCdr header names `ehrbase2`.
 - id: ehrbase2
   name: EHRbase 2 (federation)
   baseUrl: http://ehrbase2:8080/ehrbase2/rest
