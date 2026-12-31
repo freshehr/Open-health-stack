@@ -204,7 +204,7 @@ these, `unio-registry` included.
 | `make verify BETTER=1` | also: the same person at organisation C, who may use Better, and the second community: a patient without a BSN found by name, no demographics of C at `idem`, a change at A after that, and a deletion that is followed |
 | `make versions` | declared pins (compose/Dockerfile/chart) vs running; fails on compose↔chart drift |
 | `make helm-lint` / `make helm-render ENV=dev` | chart sanity (`ENV=hetzner` render needs out-of-band secrets) |
-| UI: `cd ../freshehr-nictiz-ui/app && npm run stack:verify` | unit tests + register + seed + full Playwright e2e against the running stack. With federation, set `FHIR_BASE=http://localhost:8080/fhir/org-a` |
+| UI: `cd ../freshehr-nictiz-ui/app && npm run stack:verify` | unit tests + register + seed + full Playwright e2e against the running stack. Give it the same `FEDERATION=1` or `BETTER=1` as the stack |
 
 ## Upgrading container versions
 

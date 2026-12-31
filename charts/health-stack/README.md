@@ -184,7 +184,7 @@ What Unio, Idem and the second EHRbase do is described in the [repo README](../.
 - With `idem.enabled`, HAPI has a tenant per organisation: `/fhir/org-a`, and with `ehrbase2.enabled` and `better.enabled` also
   `org-b` and `org-c`. The Job `hapi-tenants` makes them after every install and upgrade. It waits up to
   10 minutes for HAPI, and Helm waits for the Job; if that fails, `kubectl logs -n health-stack job/hapi-tenants` says why. Applications next to the stack need
-  the tenant in their FHIR address: `upstreams.fhirBase: http://hapi:8080/fhir/org-a` for freshehr-nictiz-ui.
+  the tenant in their FHIR address. freshehr-nictiz-ui has a list for that, `organisations` (version 1.1.0 or later).
 - The images of Unio and Idem are private. Create a pull secret from a GitHub token (classic) with the `read:packages`
   scope, and name it in `imagePullSecrets`. It replaces a pull secret of the service account on every pod.
 
