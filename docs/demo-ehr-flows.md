@@ -8,6 +8,9 @@ and ingress details, see [hetzner.md](hetzner.md).
 Every organisation has its own EHR, patient store and CDR. Organisations that share an Idem are a "community": A and B are
 one, C is another. Unio asks the Idem of each.
 
+In our demo one application plays all three: the user picks the organisation in the bar at the top, and everything they
+see and save is that organisation's.
+
 ```mermaid
 flowchart TB
   asker(["Someone who needs the whole picture<br/>of a patient"])
@@ -17,7 +20,7 @@ flowchart TB
   idem2["<b>Idem of community 2</b><br/>the patient index of C"]
 
   subgraph orgA["ORGANISATION A"]
-    ehrA["<b>EHR application</b><br/>Nictiz demo EHR"]
+    ehrA["<b>EHR application</b><br/>Nictiz demo EHR, as A"]
     patA["<b>Patient store</b><br/>HAPI, tenant A<br/><i>name, birth date, BSN</i>"]
     cdrA[("<b>CDR</b><br/>EHRbase<br/><i>clinical data</i>")]
     ehrA --> patA
@@ -25,7 +28,7 @@ flowchart TB
   end
 
   subgraph orgB["ORGANISATION B"]
-    ehrB["<b>EHR application</b><br/>not in our demo"]
+    ehrB["<b>EHR application</b><br/>Nictiz demo EHR, as B"]
     patB["<b>Patient store</b><br/>HAPI, tenant B"]
     cdrB[("<b>CDR</b><br/>EHRbase 2<br/><i>clinical data</i>")]
     ehrB --> patB
@@ -33,7 +36,7 @@ flowchart TB
   end
 
   subgraph orgC["ORGANISATION C"]
-    ehrC["<b>EHR application</b><br/>not in our demo"]
+    ehrC["<b>EHR application</b><br/>Nictiz demo EHR, as C"]
     patC["<b>Patient store</b><br/>HAPI, tenant C"]
     cdrC[("<b>CDR</b><br/>Better<br/><i>clinical data</i>")]
     ehrC --> patC
@@ -55,10 +58,8 @@ flowchart TB
   linkStyle 9,10,11,12 stroke:#d98a2b,stroke-width:3px
   classDef org fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef common fill:#5a3a12,stroke:#d98a2b,color:#fff
-  classDef missing fill:#f4f4f4,stroke:#999,color:#555,stroke-dasharray:5 4
-  class ehrA,patA,cdrA,patB,cdrB,patC,cdrC org
+  class ehrA,ehrB,ehrC,patA,cdrA,patB,cdrB,patC,cdrC org
   class unio,idem,idem2 common
-  class ehrB,ehrC missing
 ```
 
 - **The patient store** belongs to one organisation and is the source for its patients. All three are one HAPI, with a
@@ -70,8 +71,8 @@ flowchart TB
 - **An organisation's own EHR** needs neither for its daily work on its own data. In our setup, HAPI does need Idem to
   create a patient.
 
-In our demo, organisations B and C have no EHR application: the demo EHR works for A only, with `/fhir/org-a` as its FHIR
-address (`upstreams.fhirBase` in its chart, `FHIR_BASE` locally). Patients at B and C are created through HAPI's API.
+The demo EHR gets its organisations, each with a FHIR address and a CDR, from `organisations` in its chart, or locally
+from the same `FEDERATION=1` or `BETTER=1` as the stack. It needs version 1.1.0; older ones work for one organisation only.
 
 C has a CDR from another vendor, [Better](../charts/health-stack/README.md#betters-cdr), to show that the federation
 isn't tied to EHRbase: Unio talks to all three through the same openEHR REST API and with the same tokens.
@@ -132,18 +133,21 @@ flowchart TB
   unio -.->|AQL| ehr3
   unio -.->|"and here?"| idem2
   idem -.->|"patients without<br/>a BSN"| idem2
+  bff -->|"the same, as B"| ehr2
+  bff -->|"the same, as C"| ehr3
+  bff -->|"compositions<br/>in the region"| unio
 
-  linkStyle 0,1,6,7,8,9,10 stroke:#4a90d9,stroke-width:3px
+  linkStyle 0,1,6,7,8,9,10,21,22,23 stroke:#4a90d9,stroke-width:3px
   linkStyle 2,3,4,5,11,12,13,14,15,16,17,18,19,20 stroke:#a0a040,stroke-width:1.5px
   classDef used fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef other fill:#3d3d2a,stroke:#b0b04a,color:#fff
-  class bff,proxy1,hapi,openfhir,idem,ehr1 used
-  class edge,hades,unio,idem2,ehr2,ehr3 other
+  class bff,proxy1,hapi,openfhir,idem,ehr1,ehr2,ehr3,unio used
+  class edge,hades,idem2 other
 ```
 
 Not drawn:
 
-- **Keycloak** issues every token. The backend of the demo EHR calls EHRbase and openFHIR as `nictiz-ui-svc`, HAPI calls
+- **Keycloak** issues every token. The backend of the demo EHR calls the CDRs and openFHIR as `nictiz-ui-svc`, HAPI calls
   the CDRs and openFHIR as `hapi-svc`, and Idem as the organisation of the patient (`org-a-svc`). Unio passes on the token of whoever asks. The demo EHR calls HAPI without a token, inside the cluster.
 - **Postgres** is shared, with a database per service. Better also has an OpenSearch (its search index),
   and hades has its own files.
@@ -156,9 +160,11 @@ Who holds what about a patient:
 | HAPI | yes | yes | yes | yes, a copy | FHIR Bundles made from compositions |
 | Idem | yes, no address or phone number | yes | yes | yes, one record per CDR | no |
 | EHRbase | no | no | yes, as the EHR's subject | yes | compositions |
-| EHRbase 2 | no | no | no, only HAPI and Idem have the link | yes | compositions |
+| EHRbase 2 | no | no | yes, if the demo EHR created the patient | yes | compositions |
 | Idem 2 | as Idem, of C's patients | yes | yes | yes | no |
-| Better | no | no | no, only HAPI and Idem 2 have the link | yes | compositions |
+| Better | no | no | yes, if the demo EHR created the patient | yes | compositions |
+
+The flows below are for organisation A. For B, read `org-b` and EHRbase 2; for C, `org-c`, Better and Idem 2.
 
 ## 1. A patient is created
 
@@ -231,8 +237,8 @@ sequenceDiagram
 
 ## 3. Compositions are queried
 
-The demo EHR queries the first EHRbase directly. It doesn't use Unio, so it never shows data from EHRbase 2 or
-Better.
+The demo EHR queries the CDR of the chosen organisation directly. Only the tab "Region" on a patient's page uses Unio,
+see [below](#4-compositions-in-the-region).
 
 ```mermaid
 sequenceDiagram
@@ -248,8 +254,10 @@ sequenceDiagram
   B-->>U: patient header
   par which EHR?
     U->>B: GET /api/patients/{id}/ehr
+    B->>H: GET /fhir/org-a/Patient/{id}
+    H-->>B: Patient
     B->>E: GET /ehr?subject_id={id}&subject_namespace=fhir
-    E-->>B: EHR id
+    E-->>B: EHR id, or 404: then the EHR id on the Patient
     B-->>U: EHR id
   and which templates?
     U->>B: GET /api/templates
@@ -278,3 +286,46 @@ sequenceDiagram
     B-->>U: patient summary
   end
 ```
+
+## 4. Compositions in the region
+
+The tab "Region" shows what every organisation has of the patient, whichever organisation the user works as.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Browser
+  participant B as nictiz-ui backend
+  participant H as HAPI
+  participant N as Unio
+  participant I as Idem and Idem 2
+  participant C as The three CDRs
+  participant O as openFHIR
+
+  U->>B: GET /api/patients/{id}/region
+  B->>H: GET /fhir/org-a/Patient/{id}
+  H-->>B: Patient with BSN
+  B->>N: POST /v1/query/aql (compositions of this BSN)
+  N->>I: which EHRs has this BSN?
+  I-->>N: one per CDR that knows the person
+  N->>C: the query, for that EHR
+  C-->>N: rows
+  N-->>B: all rows, and what each CDR answered
+  B-->>U: compositions with their organisation
+  opt open one of another organisation
+    U->>B: GET /api/patients/{id}/region/{uid}
+    Note over B,N: the same query first: is it this patient's?
+    B->>N: GET /v1/ehr/{ehrId}/composition/{uid}
+    N->>C: GET composition
+    C-->>N: composition
+    N-->>B: composition
+    B-->>U: composition
+    U->>B: map it to FHIR
+    B->>O: POST /$tofhir
+    O-->>B: FHIR Bundle
+    B-->>U: patient summary, not stored
+  end
+```
+
+- A CDR that doesn't answer doesn't stop the others. The page then says that the list is incomplete.
+- Without a BSN the demo EHR doesn't ask Unio.

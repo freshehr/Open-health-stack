@@ -131,8 +131,8 @@ If one of Better's two images or `postgres` was bumped, do the same with `BETTER
 ## 8. UI gate
 
 `cd ../freshehr-nictiz-ui/app && npm run stack:verify` must exit 0. If the stack runs with
-federation, with `FHIR_BASE=http://localhost:8080/fhir/org-a` in front: HAPI has no patients
-without an organisation then.
+`FEDERATION=1` or `BETTER=1`, put the same in front: HAPI has no patients without an
+organisation then.
 
 ## 9. Chart gate
 
@@ -252,7 +252,8 @@ make destroy && make build && make up
       An EHR that such a patient also has in EHRbase 2 or Better isn't organisation A's any more.
       Unio still finds it by BSN (Better: after step 5). HAPI does once the person is registered at
       organisation B or C with the same BSN. Without a BSN neither can.
-   4. Give the demo EHR the address of organisation A:
+   4. Deploy version 1.1.0 or later of the demo EHR, with its `values-hetzner.yaml`, which lists the
+      organisations. An older version needs the address of organisation A, and works for A only:
       `helm upgrade nictiz-ui … --reuse-values --set upstreams.fhirBase=http://hapi:8080/fhir/org-a`.
    5. With Better, report the saved patients to `idem2`, as organisation C. Every line should give a 201. The
       token is valid for 5 minutes; running it again does no harm (200).
