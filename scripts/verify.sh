@@ -13,7 +13,8 @@
 # Usage:  scripts/verify.sh    (or: make verify)         Exit 0 = all green.
 #
 # FEDERATION=1 adds section 10: a patient with an EHR in both CDRs, found through
-# Idem, and one query through Unio that returns rows from both.
+# Idem, and one query through Unio that returns rows from both. BETTER=1 adds
+# Better's CDR to those checks as the third one.
 #
 # Fixture provenance: scripts/fixtures/eps.example.bundle.json is copied from
 # ../freshehr-nictiz-ui/fixtures/eps.example.bundle.json with one change — a
@@ -185,7 +186,11 @@ esac
 # Unio remember the ones from earlier runs.
 if [ "${FEDERATION:-}" = 1 ]; then
   echo
-  echo "Federation (Idem + Unio + ehrbase2):"
+  # Per CDR: its id in HAPI and its context path, which is its host name as well.
+  CDRS="local:ehrbase ehrbase2:ehrbase2"
+  [ "${BETTER:-}" != 1 ] || CDRS="$CDRS better:better"
+  cdr_ids=$(for cdr in $CDRS; do printf ',%s' "${cdr%%:*}"; done)
+  echo "Federation (Idem + Unio; CDRs: ${cdr_ids#,}):"
   BSN_SYSTEM=http://fhir.nl/fhir/NamingSystem/bsn
   run=$(printf '%08d' $(( $(date +%s) % 100000000 )))
   BSN=9$run; NEW_BSN=8$run
@@ -194,7 +199,7 @@ if [ "${FEDERATION:-}" = 1 ]; then
   # The token Unio itself asks Idem with.
   UNIO_TOKEN=$(KC_API_CLIENT_ID=unio KC_API_CLIENT_SECRET="${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
     KC_TOKEN_SCOPES=ITI-83 fetch_token)
-  [ -n "$UNIO_TOKEN" ] || fail "no token for the client unio — realm from before Idem? make destroy, or see the README"
+  [ -n "$UNIO_TOKEN" ] || fail "no token for the client unio — is it in the realm? An existing realm is never updated: make destroy, or add it by hand"
   # Idem has no route from the host. This takes the one Unio uses, certificate check included.
   idem() {
     docker exec freshehr-nginx curl -sS --cacert /etc/nginx/certs/internal.crt "$@"
@@ -215,7 +220,7 @@ if [ "${FEDERATION:-}" = 1 ]; then
   # 10a. Creating a Patient creates an EHR in each CDR, and Idem knows them.
   # POST, so HAPI assigns a new id: the interceptor only creates EHRs when a
   # Patient is created, and re-PUTting a deleted id counts as an update.
-  patient=$(curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H 'X-OpenEhrCdr: local,ehrbase2' \
+  patient=$(curl -sk -X POST -H "Authorization: Bearer $TOKEN" -H "X-OpenEhrCdr: ${cdr_ids#,}" \
     -H 'Content-Type: application/fhir+json' \
     -d "{\"resourceType\":\"Patient\",\"identifier\":[{\"system\":\"$BSN_SYSTEM\",\"value\":\"$BSN\"}],\"name\":[{\"family\":\"StackVerifyFederation\"}]}" \
     "$EDGE/fhir/Patient" | tr -d ' \n')
@@ -224,22 +229,20 @@ if [ "${FEDERATION:-}" = 1 ]; then
   ehr_id_for() {
     printf '%s' "$patient" | sed -n "s/.*ehr-id\",\"value\":\"\([^\"]*\)\",\"assigner\":{\"display\":\"$1\"}.*/\1/p"
   }
-  ehr1=$(ehr_id_for local); ehr2=$(ehr_id_for ehrbase2)
-  if [ -n "$ehr1" ] && [ -n "$ehr2" ] && [ "$ehr1" != "$ehr2" ]; then
-    pass "HAPI Patient create → an EHR in each CDR"
-  else
-    fail "HAPI Patient create → ehr_ids local='$ehr1' ehrbase2='$ehr2' (want two different ones): $(printf '%s' "$patient" | head -c 300)"
-  fi
-  for pair in "ehrbase ${ehr1:-none}" "ehrbase2 ${ehr2:-none}"; do
-    set -- $pair
-    assert_contains "Idem knows the EHR in $1" "\"$2\"" "$(idem_lookup "$BSN" "http://$1:8080/$1/rest/openehr/ehr-id")" \
+  ehr_ids=$(for cdr in $CDRS; do echo "$(ehr_id_for "${cdr%%:*}")"; done)
+  assert_eq "HAPI Patient create → a different EHR in each CDR" "$(echo $CDRS | wc -w)" \
+    "$(printf '%s\n' "$ehr_ids" | grep . | sort -u | wc -l)" "$(printf '%s' "$patient" | head -c 300)"
+  for cdr in $CDRS; do
+    host=${cdr#*:}; ehr=$(ehr_id_for "${cdr%%:*}")
+    assert_contains "Idem knows the EHR in $host" "\"${ehr:-none}\"" \
+      "$(idem_lookup "$BSN" "http://$host:8080/$host/rest/openehr/ehr-id")" \
       "does HAPI run in pixm mode? make up FEDERATION=1"
   done
 
-  # 10b. Data stored in both CDRs comes back from one Unio query.
+  # 10b. Data stored in every CDR comes back from one Unio query.
   uids=""
-  for pair in "local /ehrbase/" "ehrbase2 /ehrbase2/"; do
-    set -- $pair
+  for cdr in $CDRS; do
+    set -- "${cdr%%:*}" "/${cdr#*:}/"
     loc=$(sed "s/$PATIENT_ID/$FED_PATIENT_ID/" "$BUNDLE_FIXTURE" | curl -sk -o /dev/null -D - -X POST \
       -H "Authorization: Bearer $TOKEN" -H "X-OpenEhrCdr: $1" -H 'Content-Type: application/fhir+json' \
       --data-binary @- "$EDGE/fhir" | sed -n 's/^[Ll]ocation:[[:space:]]*//p' | tr -d '\r')
@@ -248,11 +251,12 @@ if [ "${FEDERATION:-}" = 1 ]; then
       *) fail "EPS bundle with X-OpenEhrCdr: $1 → Location '${loc:-none}' (want one under $2)";;
     esac
   done
-  # assert_rows <description> <Unio answer> — both compositions, from their CDRs
+  # assert_rows <description> <Unio answer> — every composition, from its CDR
   assert_rows() {
     local uid
     assert_eq "$1: HTTP" 200 "$(printf '%s' "$2" | tail -n1)" "$(printf '%s' "$2" | head -c 300)"
-    assert_contains "$1: every CDR answered" '"complete":true' "$2" "run: make unio-registry"
+    assert_contains "$1: every CDR answered" '"complete":true' "$2" \
+      "run: make unio-registry. After BETTER=1: set the source better to excluded in Unio"
     # HAPI gives the uid without ::<system>::<version>, Unio with it
     for uid in $uids; do
       assert_contains "$1: composition from ${uid%%=*}" "\"${uid#*=}(::|\")" "$2"
@@ -280,12 +284,30 @@ if [ "${FEDERATION:-}" = 1 ]; then
     'https://nginx:8443/fhir/Patient/$ihe-pix' --data-urlencode "sourceIdentifier=$BSN_SYSTEM|$NEW_BSN")"
   assert_eq "Idem has no published port" "" "$(docker port freshehr-idem)$(docker port freshehr-nginx 8443 2>/dev/null)"
 
-  # 10e. A lookup has the BSN in its address, which must not end up in nginx's log.
+  # 10e. Better: only with a token that has its roles, and only its openEHR API.
+  if [ "${BETTER:-}" = 1 ]; then
+    better_aql() {
+      curl -sk -o /dev/null -w '%{http_code}' "$@" -H 'Content-Type: application/json' \
+        -d '{"q":"SELECT e/ehr_id/value FROM EHR e LIMIT 1"}' "$EDGE/better/rest/openehr/v1/query/aql"
+    }
+    assert_eq "Better with a token" 200 "$(better_aql -H "Authorization: Bearer $TOKEN")"
+    assert_eq "Better without a token" 401 "$(better_aql)"
+    assert_eq "Better: a token without its roles" 403 "$(better_aql -H "Authorization: Bearer $UNIO_TOKEN")"
+    assert_eq "Better: no username and password" 401 "$(better_aql -u admin:admin)"
+    assert_eq "Better's health is not published" 404 "$(curl -sk -o /dev/null -w '%{http_code}' "$EDGE/better/health")"
+    assert_eq "Better has no published port" "" \
+      "$(for c in better better-opensearch; do docker port "freshehr-$c"; done)"
+    # The system_id in a composition id has to be the one in Unio's registry.
+    assert_contains "Better's system_id is the one in Unio's registry" \
+      "::$(sed -n 's/.*"systemId": "\([^"]*\)".*/\1/p' "$ROOT/docker/unio/registry-better.json")::" "$(unio_query "$NEW_BSN")"
+  fi
+
+  # 10f. A lookup has the BSN in its address, which must not end up in nginx's log.
   nginx_log=$(docker logs --since "$started" freshehr-nginx 2>&1)
   assert_contains "nginx logs the lookups in Idem" '"GET /fhir/Patient/(\$|%24)ihe-pix HTTP' "$nginx_log"
   assert_eq "nginx's log has no BSN" 0 "$(printf '%s' "$nginx_log" | grep -cE "$BSN|$NEW_BSN")"
 
-  # 10f. Last, because Unio remembers the lookup of the old BSN for binding-ttl (1m).
+  # 10g. Last, because Unio remembers the lookup of the old BSN for binding-ttl (1m).
   deadline=$(( $(date +%s) + 75 ))
   while old=$(unio_query "$BSN"); ! printf '%s' "$old" | grep -q '"rows":\[\]' && [ "$(date +%s)" -lt "$deadline" ]; do
     sleep 3

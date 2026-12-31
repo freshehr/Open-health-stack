@@ -2,7 +2,7 @@
 # __DOMAIN__ comes from ingress.host; the ${...} values come from the Unio Secret.
 #
 # The CDRs are NOT listed here: Unio keeps its registry in its database. See
-# "Federation" in the chart README for loading it.
+# "After the first install" in the chart README for loading it.
 
 spring:
   datasource:

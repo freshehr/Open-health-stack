@@ -1,0 +1,220 @@
+{{- if .Values.better.enabled }}
+{{- /*
+Better's CDR, with its own OpenSearch and a database in the shared Postgres. It works without Unio too.
+It validates tokens of the freshehr realm itself; ingress.yaml publishes only its openEHR API.
+Mirrors the `better*` services in docker/docker-compose.yml, where the settings are explained.
+The licence and the pull secret are created by hand (see the chart README).
+*/ -}}
+{{- $b := .Values.better }}
+{{- $storageClass := .Values.storage.className }}
+{{- /* Its own affinity instead of the common one, and a pull secret of its own. */}}
+{{- $scheduling := dict "Values" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations "affinity" ($b.affinity | default .Values.affinity)) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: better
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "better") | nindent 4 }}
+spec:
+  replicas: 1
+  # An upgrade changes the database, which the old version must not be using then.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "health-stack.selectorLabels" (dict "name" "better") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "health-stack.componentLabels" (dict "ctx" . "name" "better") | nindent 8 }}
+    spec:
+      {{- include "health-stack.scheduling" $scheduling | nindent 6 }}
+      {{- with $b.imagePullSecret }}
+      imagePullSecrets:
+        - name: {{ . }}
+      {{- end }}
+      # Kubernetes would add BETTER_* and *_PORT variables for its Services.
+      enableServiceLinks: false
+      initContainers:
+        {{- include "health-stack.waitForPostgres" (dict "ctx" . "host" "postgres" "user" "better") | nindent 8 }}
+        # Without its index Better's first start fails halfway.
+        - name: wait-for-opensearch
+          image: {{ .Values.initPostgresImage | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              until wget -q -O /dev/null http://better-opensearch:9200/_cluster/health; do
+                echo "waiting for better-opensearch..."; sleep 3;
+              done
+        # Better reads the issuer while it starts, and stops when it can't.
+        - name: wait-for-keycloak
+          image: {{ .Values.initPostgresImage | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              until wget -q -T 5 -O /dev/null {{ include "health-stack.oidcIssuer" . }}/.well-known/openid-configuration; do
+                echo "waiting for keycloak..."; sleep 3;
+              done
+      containers:
+        - name: better
+          image: {{ include "health-stack.image" (dict "image" $b.image) | quote }}
+          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" $b.image) }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: JAVA_OPTIONS
+              # The pool: Better may open 40 connections by itself, and its Postgres is the shared one.
+              value: {{ printf "%s -Ddb.pool.maxActive=10" $b.javaOptions | quote }}
+            - name: PROFILES
+              value: query,rest
+            - name: WEB_PORT
+              value: "8080"
+            - name: WEB_PREFIX
+              value: /better
+            - name: JDBC_DRIVER
+              value: org.postgresql.Driver
+            - name: JDBC_URL
+              value: jdbc:postgresql://postgres:5432/better
+            - name: JDBC_USERNAME
+              value: better
+            - name: JDBC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretNames.better }}
+                  key: DB_PASS
+            - name: OPENSEARCH_HOSTS
+              value: better-opensearch:9200
+            - name: OPENSEARCH_CLUSTER_NAME
+              value: better
+            # Tokens only. With BASIC, Better's built-in accounts would work too.
+            - name: AUTH_ALLOWED_TYPES
+              value: OAUTH2
+            - name: SSO_ISSUER_URI
+              value: {{ include "health-stack.oidcIssuer" . | quote }}
+            - name: SSO_ROLES_CLAIM_PATHS
+              value: realm_access/roles
+            - name: SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ROLES_CLAIM_PREFIX
+              value: BETTER_
+          volumeMounts:
+            - name: license
+              mountPath: /usr/app/ehr/conf/BetterEhrServer.license
+              subPath: BetterEhrServer.license
+              readOnly: true
+          startupProbe:
+            httpGet: { path: /better/health, port: 8080 }
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /better/health, port: 8080 }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            # Not /better/health: that also fails while the database or index restarts.
+            tcpSocket: { port: 8080 }
+            periodSeconds: 20
+          resources:
+            {{- toYaml $b.resources | nindent 12 }}
+      volumes:
+        - name: license
+          secret:
+            secretName: {{ .Values.secretNames.betterLicense }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: better
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "better") | nindent 4 }}
+spec:
+  selector:
+    {{- include "health-stack.selectorLabels" (dict "name" "better") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: better-opensearch
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "better-opensearch") | nindent 4 }}
+spec:
+  serviceName: better-opensearch
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "health-stack.selectorLabels" (dict "name" "better-opensearch") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "health-stack.componentLabels" (dict "ctx" . "name" "better-opensearch") | nindent 8 }}
+    spec:
+      {{- include "health-stack.scheduling" $scheduling | nindent 6 }}
+      # The image runs as user 1000, which can't write to a new volume otherwise.
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: opensearch
+          image: {{ include "health-stack.image" (dict "image" $b.opensearch.image) | quote }}
+          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" $b.opensearch.image) }}
+          ports:
+            - name: http
+              containerPort: 9200
+          env:
+            - name: discovery.type
+              value: single-node
+            - name: cluster.name
+              value: better
+            - name: DISABLE_SECURITY_PLUGIN
+              value: "true"
+            - name: OPENSEARCH_JAVA_OPTS
+              value: {{ $b.opensearch.javaOptions | quote }}
+          volumeMounts:
+            # A subdirectory, because of lost+found in the root of a volume.
+            - name: data
+              mountPath: /usr/share/opensearch/data
+              subPath: data
+          startupProbe:
+            httpGet: { path: /_cluster/health, port: 9200 }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /_cluster/health, port: 9200 }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: 9200 }
+            periodSeconds: 20
+          resources:
+            {{- toYaml $b.opensearch.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with $storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $b.opensearch.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: better-opensearch
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "better-opensearch") | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "health-stack.selectorLabels" (dict "name" "better-opensearch") | nindent 4 }}
+  ports:
+    - name: http
+      port: 9200
+      targetPort: 9200
+{{- end }}

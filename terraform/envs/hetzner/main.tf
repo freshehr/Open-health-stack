@@ -153,6 +153,10 @@ resource "random_password" "idem_db" {
   length  = 32
   special = false
 }
+resource "random_password" "better_db" {
+  length  = 32
+  special = false
+}
 resource "random_password" "idem_admin" {
   length  = 32
   special = false
@@ -191,6 +195,7 @@ module "apps" {
   unio_registry_client_secret = random_password.unio_registry_client.result
   idem_db_password            = random_password.idem_db.result
   idem_admin_password         = random_password.idem_admin.result
+  better_db_password          = random_password.better_db.result
 
   http_node_port       = 30080
   https_node_port      = 30443

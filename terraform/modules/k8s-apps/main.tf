@@ -129,6 +129,10 @@ variable "idem_admin_password" {
   type      = string
   sensitive = true
 }
+variable "better_db_password" {
+  type      = string
+  sensitive = true
+}
 # ingress-nginx Service type. NodePort on Hetzner — the hcloud LB fronts the pinned
 # NodePorts below.
 variable "ingress_service_type" {
@@ -378,6 +382,10 @@ resource "helm_release" "health_stack" {
   set_sensitive {
     name  = "secrets.values.idem.ADMIN_PASSWORD"
     value = var.idem_admin_password
+  }
+  set_sensitive {
+    name  = "secrets.values.better.DB_PASS"
+    value = var.better_db_password
   }
 
   # Terraform-owned overrides: real domain + issuer email.

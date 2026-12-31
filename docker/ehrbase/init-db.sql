@@ -42,6 +42,12 @@ CREATE DATABASE idem OWNER idem;
 GRANT ALL PRIVILEGES ON DATABASE idem TO idem;
 ALTER ROLE idem SET search_path TO public;
 
+-- ── Better's CDR (third CDR; BETTER=1 only) ─────────────────────────────────
+CREATE USER better WITH ENCRYPTED PASSWORD 'better';
+CREATE DATABASE better OWNER better;
+GRANT ALL PRIVILEGES ON DATABASE better TO better;
+ALTER ROLE better SET search_path TO public;
+
 -- ── ehrbase2 (second CDR; FEDERATION=1 only) ────────────────────────────────
 -- Repeats what the vendor image's own createdb.sql does for `ehrbase`, reusing
 -- the two roles it already created. Keep in step with that script when the

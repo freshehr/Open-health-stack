@@ -6,7 +6,7 @@
 
 spring:
   datasource:
-    # EHRbase and the others share this Postgres, which allows 100 connections.
+    # EHRbase and the others share this Postgres, which allows 200 connections.
     hikari:
       maximum-pool-size: 10
       minimum-idle: 2
@@ -53,4 +53,8 @@ idem:
       source-client-id: hapi-svc
     - system: http://ehrbase2:8080/ehrbase2/rest/openehr/ehr-id
       name: EHRbase 2
+      source-client-id: hapi-svc
+    # Only runs with better.enabled=true.
+    - system: http://better:8080/better/rest/openehr/ehr-id
+      name: Better CDR
       source-client-id: hapi-svc

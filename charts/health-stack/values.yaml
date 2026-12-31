@@ -181,6 +181,9 @@ secrets:
       IDEM_POSTGRES_PASSWORD: idem
       # Substituted into the idem-operators realm: login `admin@idem` of IDEM Admin.
       ADMIN_PASSWORD: admin
+    # Only used when better.enabled=true.
+    better:
+      DB_PASS: better
 
 # The Secret name each workload references. Override only if you pre-create
 # Secrets under different names.
@@ -194,6 +197,8 @@ secretNames:
   oauth2Proxy: oauth2-proxy-secret
   unio: unio-secret
   idem: idem-secret
+  better: better-secret
+  betterLicense: better-license
 
 # Shared Postgres image used by the wait-for-postgres initContainers.
 initPostgresImage: postgres:16-alpine
@@ -279,6 +284,46 @@ ehrbase2:
   # openEHR system_id; must differ from the first EHRbase's SERVER_NODENAME.
   # Empty = ehrbase2.<ingress.host>.
   nodeName: ""
+
+# ── Better's CDR (federation) ────────────────────────────────────────────────
+# A third CDR, from another vendor, with an OpenSearch of its own. Works
+# without Unio too. Needs the Secrets better-license and `imagePullSecret` below, which you
+# create by hand: see "Better's CDR" in the chart README. Only its openEHR API is published.
+better:
+  enabled: false
+  image:
+    repository: hub.better.care/oci-private/better/platform/ehr-standalone
+    # Must match the compose tag. docker/docker-compose.yml says why it is not 5.x.
+    tag: 4.12.2
+    pullPolicy: IfNotPresent
+  # Only on Better's own pod: this registry has nothing to do with the other images.
+  imagePullSecret: better-pull
+  javaOptions: "-Xmx1g"
+  # Keeps its two pods off the control plane when there is another node. That node
+  # reserves little of the memory it uses, so to the scheduler it looks like the emptiest.
+  # A preference, or they could not run on a cluster with a single node.
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: DoesNotExist
+  # Measured: 1.2 GB, and 1.0 GB for OpenSearch, with little data.
+  resources:
+    requests: { cpu: 250m, memory: 1280Mi }
+    limits: { memory: 1792Mi }
+  opensearch:
+    image:
+      repository: opensearchproject/opensearch
+      tag: 2.19.6
+      pullPolicy: IfNotPresent
+    javaOptions: "-Xms512m -Xmx512m"
+    storage: 10Gi
+    resources:
+      requests: { cpu: 100m, memory: 1Gi }
+      limits: { memory: 1536Mi }
 
 # ── Unio (openEHR federation gateway + console) ──────────────────────────────
 # The image is private: set imagePullSecrets when enabling this. Needs idem.enabled.
@@ -451,7 +496,7 @@ openfhir:
 # $validate-code/$subsumes/$translate. No Postgres wiring: terminology lives in
 # *.db files on its own PVC, bootstrapped from the public FHIR package registry
 # on first boot (see docker/hades/entrypoint.sh). SNOMED/LOINC are optional
-# operator imports — runbook in charts/health-stack/README.md.
+# operator imports — see the chart README.
 hades:
   enabled: true
   # Must stay 1: the data PVC is ReadWriteOnce and the Deployment uses
@@ -537,9 +582,9 @@ oauth2Proxy:
     port: 4180
 
 # ── Postgres backends ────────────────────────────────────────────────────────
-# ONE Postgres shared by EHRbase, HAPI, openFHIR and Keycloak (a database each). Must stay on
-# the ehrbase vendor image — EHRbase needs the extensions/roles it pre-provisions;
-# the other two just need an empty database. Non-production choice; see README.
+# ONE Postgres shared by EHRbase, HAPI, openFHIR, Keycloak, Unio, Idem and Better (a database
+# each). Must stay on the ehrbase vendor image — EHRbase needs the extensions/roles it
+# pre-provisions; the others just need an empty database. Non-production choice; see README.
 postgres:
   image:
     repository: ehrbase/ehrbase-v2-postgres

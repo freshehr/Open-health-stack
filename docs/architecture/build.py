@@ -51,12 +51,12 @@ PARTS = {
         title="openEHR repository of B", account="A Unio account",
         card="Stands in for a second organisation. In this demo it has no EHR application of its own. "
              "This opens its status page in Unio."),
-    # Has no address yet: add an href and an account when it does, and a row to INVENTORY.
     "better": dict(
         name="Clinical records", note=[],
-        product="Better CDR", colour="#1b8a88", title="openEHR repository of C",
-        card="The clinical data repository of Better, for a third organisation. Unio asks it together with "
-             "the other two."),
+        link="Better CDR", href="/unio/ui/sources/better", colour="#1b8a88",
+        title="openEHR repository of C", account="A Unio account",
+        card="The clinical data repository of Better, for a third organisation. In this demo it has no EHR "
+             "application of its own. This opens its status page in Unio."),
     "unio": dict(
         name="Unio", note=["Asks every organisation", "and gives one answer"],
         link="Unio console", href="/unio/ui/", colour="#1b8a88",
@@ -89,6 +89,7 @@ INVENTORY = [
               ("Registry API", "/unio/admin", "Token of client `unio-registry`, realm `unio-operators`")]),
     ("EHRbase", [("openEHR API, organisation A", "/ehrbase/rest/openehr/v1", TOKEN)]),
     ("EHRbase 2", [("openEHR API, organisation B", "/ehrbase2/rest/openehr/v1", TOKEN)]),
+    ("Better CDR", [("openEHR API, organisation C", "/better/rest/openehr/v1", TOKEN)]),
     ("Idem", [("Idem admin", "/idem/ui/", "Account `admin@idem`"),
               ("API of Idem admin", "/idem/admin", "Token of `admin@idem`, realm `idem-operators`")]),
     ("HAPI FHIR", [("FHIR API, patients", "/fhir", TOKEN + ", or account `demo` in a browser")]),

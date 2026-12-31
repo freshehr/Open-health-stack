@@ -28,7 +28,7 @@
 
   Smoke test (point DNS '{{ .Values.ingress.host }}' at your ingress LB first;
   data routes need a Bearer token from the freshehr realm — client_credentials
-  as api-client, see the repo README's "Credentials"):
+  as api-client, see "After the first install" in the chart README):
     curl {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}/openfhir/health          # 200, no token (permitAll)
     curl -H "Authorization: Bearer $TOKEN" {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}/fhir/metadata
 {{- end }}
@@ -36,6 +36,7 @@
   Routes: /fhir → HAPI (edge OAuth via oauth2-proxy) · /ehrbase → EHRbase (native
   OAuth2) · /openfhir → openFHIR (native OAuth2, per-API scopes) · /auth → Keycloak
 {{- if .Values.ehrbase2.enabled }} · /ehrbase2 → second EHRbase{{ end }}
+{{- if .Values.better.enabled }} · /better/rest/openehr/v1/ → Better's CDR{{ end }}
 {{- if .Values.unio.enabled }}
   /unio/v1 → Unio federated queries · /unio/ui/ → Unio console (user admin@unio)
 {{- if .Values.idem.console.enabled }}
@@ -43,10 +44,10 @@
 {{- end }}
 
   Idem's FHIR API (patient lookup for Unio) is only reachable inside the cluster.
-  Unio has no CDRs until its registry is loaded: see "Federation" in the chart README.
+  Unio has no CDRs until its registry is loaded: see "After the first install" in the chart README.
 {{- end }}
 
-  One-time per fresh CDR (both authenticated; see the repo README):
+  One-time per fresh CDR (see "After the first install" in the chart README):
     1. Upload the EPS operational template to EHRbase, or composition writes
        fail 422 "Could not retrieve template".
     2. POST /openfhir/$bootstrap + the *_conceptmap.json files with a Bearer

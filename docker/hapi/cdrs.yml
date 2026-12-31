@@ -31,6 +31,17 @@
     clientSecret: dev-hapi-svc-secret
     authMethod: basic
 
+# Better's CDR. It only runs with `make up BETTER=1`; otherwise unused, like ehrbase2.
+- id: better
+  name: Better CDR
+  baseUrl: http://better:8080/better/rest
+  authMethod: oauth2
+  oauth2:
+    tokenUrl: http://keycloak:8080/auth/realms/freshehr/protocol/openid-connect/token
+    clientId: hapi-svc
+    clientSecret: dev-hapi-svc-secret
+    authMethod: basic
+
 # ── Examples of additional remote CDRs (disabled; edit and uncomment) ────────
 #
 # - id: remote-oauth2
