@@ -124,25 +124,25 @@ flowchart TB
   hapi -->|"look up and report<br/>patients of A and B"| idem
   hapi -->|"create EHR"| ehr1
   hapi -.->|"IPS documents<br/>posted to HAPI"| openfhir
-  hapi -.->|"create EHR<br/>for B"| ehr2
-  hapi -.->|"create EHR<br/>for C"| ehr3
-  hapi -.->|"patients of C"| idem2
-  unio -.->|"which EHRs<br/>has this BSN?"| idem
-  unio -.->|AQL| ehr1
-  unio -.->|AQL| ehr2
-  unio -.->|AQL| ehr3
-  unio -.->|"and here?"| idem2
+  hapi -->|"create EHR<br/>for B"| ehr2
+  hapi -->|"create EHR<br/>for C"| ehr3
+  hapi -->|"patients of C"| idem2
+  unio -->|"which EHRs<br/>has this BSN?"| idem
+  unio -->|AQL| ehr1
+  unio -->|AQL| ehr2
+  unio -->|AQL| ehr3
+  unio -->|"and here?"| idem2
   idem -.->|"patients without<br/>a BSN"| idem2
   bff -->|"the same, as B"| ehr2
   bff -->|"the same, as C"| ehr3
   bff -->|"compositions<br/>in the region"| unio
 
-  linkStyle 0,1,6,7,8,9,10,21,22,23 stroke:#4a90d9,stroke-width:3px
-  linkStyle 2,3,4,5,11,12,13,14,15,16,17,18,19,20 stroke:#a0a040,stroke-width:1.5px
+  linkStyle 0,1,6,7,8,9,10,12,13,14,15,16,17,18,19,21,22,23 stroke:#4a90d9,stroke-width:3px
+  linkStyle 2,3,4,5,11,20 stroke:#a0a040,stroke-width:1.5px
   classDef used fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef other fill:#3d3d2a,stroke:#b0b04a,color:#fff
-  class bff,proxy1,hapi,openfhir,idem,ehr1,ehr2,ehr3,unio used
-  class edge,hades,idem2 other
+  class bff,proxy1,hapi,openfhir,idem,idem2,ehr1,ehr2,ehr3,unio used
+  class edge,hades other
 ```
 
 Not drawn:
@@ -159,7 +159,7 @@ Who holds what about a patient:
 |---|---|---|---|---|---|
 | HAPI | yes | yes | yes | yes, a copy | FHIR Bundles made from compositions |
 | Idem | yes, no address or phone number | yes | yes | yes, one record per CDR | no |
-| EHRbase | no | no | yes, as the EHR's subject | yes | compositions |
+| EHRbase | no | no | yes, as the EHR's subject, if the demo EHR created the patient | yes | compositions |
 | EHRbase 2 | no | no | yes, if the demo EHR created the patient | yes | compositions |
 | Idem 2 | as Idem, of C's patients | yes | yes | yes | no |
 | Better | no | no | yes, if the demo EHR created the patient | yes | compositions |
