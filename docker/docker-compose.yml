@@ -70,8 +70,12 @@ services:
       # all-or-none rule means the three props are always set together.
       OPENFHIR_BASE_URL: ${OPENFHIR_BASE_URL:-http://openfhir:8080}
       KC_HAPI_SVC_SECRET: ${KC_HAPI_SVC_SECRET:-dev-hapi-svc-secret}
-      # local | pixm. The Makefile sets pixm with FEDERATION=1, which needs Idem.
-      INTERCEPTOR_PIX_MODE: ${INTERCEPTOR_PIX_MODE:-local}
+      # Which organisations have a tenant (hapi/application.yml). The Makefile sets it with
+      # FEDERATION=1. The secrets are those of their clients at Idem.
+      SPRING_PROFILES_ACTIVE: ${HAPI_PROFILES:-}
+      KC_ORG_A_SVC_SECRET: ${KC_ORG_A_SVC_SECRET:-dev-org-a-svc-secret}
+      KC_ORG_B_SVC_SECRET: ${KC_ORG_B_SVC_SECRET:-dev-org-b-svc-secret}
+      KC_ORG_C_SVC_SECRET: ${KC_ORG_C_SVC_SECRET:-dev-org-c-svc-secret}
     depends_on:
       postgres:
         condition: service_healthy
@@ -83,6 +87,23 @@ services:
     # while it was serving traffic normally). HAPI's readiness is verified from the
     # host instead: `make smoke`, or GET /actuator/health (Spring Boot actuator,
     # returns 200) / /fhir/metadata.
+    networks:
+      - health-stack
+
+  # ── HAPI's tenants (profile `federation`) ─────────────────────────────────
+  # One per organisation. Makes the ones that are missing and exits, at every start.
+  hapi-tenants:
+    image: curlimages/curl:8.11.1
+    container_name: freshehr-hapi-tenants
+    profiles: [federation]
+    # The Makefile sets the tenants, so an empty list makes none.
+    command: ["sh", "-c", "sh /create-tenants.sh http://hapi:8080/fhir $$HAPI_TENANTS"]
+    environment:
+      HAPI_TENANTS: ${HAPI_TENANTS:-}
+    volumes:
+      # The chart runs the same script.
+      - ../charts/health-stack/config/create-tenants.sh:/create-tenants.sh:ro
+    depends_on: [hapi]
     networks:
       - health-stack
 

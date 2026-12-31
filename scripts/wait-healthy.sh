@@ -53,6 +53,10 @@ wait_for "hapi /fhir/metadata"     200 -H "Authorization: Bearer $TOKEN" "$EDGE/
 wait_for "hades /terminology metadata" 200 -H "Authorization: Bearer $TOKEN" "$EDGE/terminology/fhir/metadata"
 
 if [ "${FEDERATION:-}" = 1 ]; then
+  # Not there until hapi-tenants made them.
+  for tenant in org-a org-b $([ "${BETTER:-}" != 1 ] || echo org-c); do
+    wait_for "hapi tenant $tenant"   200 -H "Authorization: Bearer $TOKEN" "$EDGE/fhir/$tenant/Patient?_summary=count"
+  done
   # Idem has no route from the host, so ask through nginx's internal https port.
   # Its /metadata is public. (`wait_for` runs whatever `curl` is.)
   curl() { docker exec freshehr-nginx curl "$@"; }

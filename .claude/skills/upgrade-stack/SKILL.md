@@ -122,7 +122,7 @@ db is lost and must be re-imported** with `make hades-snomed SNOMED_ZIP=...`.)
 `make verify` must exit 0. On the bare-Composition tofhir failure: stale
 mappers — `make destroy` and redo step 6.
 
-If `ehrbase`, `postgres`, `keycloak`, `nginx`, HAPI, `unio` or `idem` was bumped, repeat steps 6-7
+If `ehrbase`, `postgres`, `keycloak`, `nginx`, HAPI, `curl`, `unio` or `idem` was bumped, repeat steps 6-7
 with federation (needs `docker login ghcr.io`): `FEDERATION=1` on `up`, `wait`,
 `template`, `verify` and `versions`, and `make unio-registry` before `make verify`.
 If one of Better's two images or `postgres` was bumped, do the same with `BETTER=1` instead, on
@@ -130,7 +130,9 @@ If one of Better's two images or `postgres` was bumped, do the same with `BETTER
 
 ## 8. UI gate
 
-`cd ../freshehr-nictiz-ui/app && npm run stack:verify` must exit 0.
+`cd ../freshehr-nictiz-ui/app && npm run stack:verify` must exit 0. If the stack runs with
+federation, with `FHIR_BASE=http://localhost:8080/fhir/org-a` in front: HAPI has no patients
+without an organisation then.
 
 ## 9. Chart gate
 
@@ -194,11 +196,11 @@ make destroy && make build && make up
    kubectl get pods -n health-stack -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[*].image
    ```
 
-   **Coming from a chart older than 0.9.0, with Idem and Better?** There, Better's CDR was
-   part of the one community. Now it is a community of its own, with `idem2`. HAPI can't
-   create EHRs in Better any more.
+   **Coming from a chart older than 0.9.0, with Idem?** Two things changed. HAPI has a tenant
+   per organisation, and Better's CDR is a community of its own, with `idem2`. Until the steps
+   below are done, the demo EHR shows no patients and can't create one.
 
-   *Before applying*, save which patients have an EHR in Better. `idem` forgets them after the
+   *Before applying*, with Better, save which patients have an EHR in Better. `idem` forgets them after the
    upgrade, because `idem2` doesn't know them yet. The file holds BSNs: delete it afterwards.
 
    ```bash
@@ -208,24 +210,55 @@ make destroy && make build && make up
      WHERE p.status = 'ACTIVE' AND p.reg_system = 'http://better:8080/better/rest/openehr/ehr-id'" > better-patients.txt
    ```
 
-   Also make a backup of the database `idem` (step 3), and create the database `idem2` with
+   Also make a backup of the database `idem` (step 3) and of `hapi`:
+   `kubectl exec -n health-stack postgres-0 -- pg_dump -U postgres -Fc hapi > hapi.dump`.
+   With Better, create the database `idem2` with
    `init-db-idem2.sql.tpl` (chart README, "Turning it on in a running cluster").
 
    *After applying*, in this order:
 
    1. Bring both realms up to date (step 2). New in `freshehr`: the scopes `ITI-93` and
-      `ITI-94`, and the clients `org-c-svc`, `idem-1` and `idem-2`. In `idem-operators`: the
+      `ITI-94`, and the clients `org-a-svc`, `org-b-svc`, `org-c-svc`, `idem-1` and `idem-2`.
+      `hapi-svc` no longer needs `ITI-83` and `ITI-104`. In `idem-operators`: the
       `/idem2/ui/` addresses of `idem-ui`. The realm files that the cluster has now, secrets
       included, are in the Secret `keycloak-realm`. Not before applying: until then it holds
       the old ones.
    2. Run the commands of "Unio's registry" in the chart README. They move the source
       `better` to the new community, and define `client_secret` and `D`, used below.
-   3. Report the saved patients to `idem2`, as organisation C. Every line should give a 201. The
+   3. Move HAPI's patients to organisation A ("Turning it on in a running cluster" in the chart
+      README), once no HAPI pod of the old version is left. Then report them to `idem` under their
+      new patient id, as organisation A. Every line should give a 200, and there should be as many
+      as organisation A has patients with an EHR; this reads the first 200. Without this, a patient
+      without a BSN can't get any new data.
+
+      ```bash
+      token() { curl -s "https://$D/auth/realms/freshehr/protocol/openid-connect/token" -d grant_type=client_credentials \
+        -d client_id="$1" -d client_secret="$(client_secret freshehr "$1")" | jq -r .access_token; }
+      TOKEN=$(token org-a-svc)
+      S=http://ehrbase:8080/ehrbase/rest/openehr/ehr-id
+      curl -s "https://$D/fhir/org-a/Patient?_count=200" -H "Authorization: Bearer $(token api-client)" |
+        jq -c --arg s "$S" '.entry[]?.resource | (.identifier[]? | select(.system == "http://openehr.org/NamingSystem/ehr-id"
+            and .assigner.display == "local").value) as $ehr
+          | {resourceType, active: true, name, gender, birthDate, identifier: ([{system: $s, value: $ehr},
+              {system: "http://hapi:8080/fhir/org-a/Patient", value: .id}]
+              + [.identifier[] | select(.system == "http://fhir.nl/fhir/NamingSystem/bsn") | {system, value}])}
+          | del(.. | nulls)' |
+        while read -r patient; do
+          kubectl exec -i -n health-stack deploy/idem -c idem -- curl -sS -o /dev/null -w '%{http_code}\n' -X PUT \
+            -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/fhir+json' --data-binary @- \
+            "http://localhost:8080/fhir/Patient?identifier=$S%7C$(jq -r '.identifier[0].value' <<< "$patient")" <<< "$patient"
+        done
+      ```
+      An EHR that such a patient also has in EHRbase 2 or Better isn't organisation A's any more.
+      Unio still finds it by BSN (Better: after step 5). HAPI does once the person is registered at
+      organisation B or C with the same BSN. Without a BSN neither can.
+   4. Give the demo EHR the address of organisation A:
+      `helm upgrade nictiz-ui … --reuse-values --set upstreams.fhirBase=http://hapi:8080/fhir/org-a`.
+   5. With Better, report the saved patients to `idem2`, as organisation C. Every line should give a 201. The
       token is valid for 5 minutes; running it again does no harm (200).
 
       ```bash
-      TOKEN=$(curl -s "https://$D/auth/realms/freshehr/protocol/openid-connect/token" -d grant_type=client_credentials \
-        -d client_id=org-c-svc -d client_secret="$(client_secret freshehr org-c-svc)" | jq -r .access_token)
+      TOKEN=$(token org-c-svc)
       S=http://better:8080/better/rest/openehr/ehr-id
       while read -r ehr bsn; do
         jq -n --arg s "$S" --arg e "$ehr" --arg b "$bsn" '{resourceType: "Patient", active: true, identifier: [

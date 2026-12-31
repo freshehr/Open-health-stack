@@ -63,6 +63,8 @@ output "credentials" {
     kc_api_client_secret        = random_password.kc_api_client.result
     kc_hapi_svc_secret          = random_password.kc_hapi_svc.result
     kc_unio_client_secret       = random_password.kc_unio.result
+    kc_org_a_svc_secret         = random_password.kc_org_a_svc.result
+    kc_org_b_svc_secret         = random_password.kc_org_b_svc.result
     kc_org_c_svc_secret         = random_password.kc_org_c_svc.result
     kc_idem_1_client_secret     = random_password.kc_idem_1.result
     kc_idem_2_client_secret     = random_password.kc_idem_2.result

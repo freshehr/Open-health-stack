@@ -42,10 +42,11 @@ and the init SQL. Give it the same ones under `secrets.values`, in a values file
 ```bash
 helm upgrade --install health-stack charts/health-stack -n health-stack \
   -f charts/health-stack/values-hetzner.yaml -f <your values>.yaml \
-  --set ingress.host=health.example.com
+  --set ingress.host=health.example.com --timeout 15m
 
 # or on kind / minikube:
-helm upgrade --install health-stack charts/health-stack -n health-stack -f charts/health-stack/values-dev.yaml
+helm upgrade --install health-stack charts/health-stack -n health-stack \
+  -f charts/health-stack/values-dev.yaml --timeout 15m
 ```
 
 With `secrets.create: true` the chart makes the Secrets itself from `secrets.values`. Terraform uses that with generated
@@ -133,7 +134,8 @@ ingress-nginx annotations apply to a whole Ingress, so routes with different nee
 - `health-stack-idem` writes no access log, because a request can have a BSN in its query.
 - **The issuer** of all tokens is `https://<ingress.host>/auth/realms/freshehr`. The services look it up through the load
   balancer and restart until Keycloak and DNS are reachable.
-- Inside the cluster, HAPI calls the CDRs, openFHIR and Idem with tokens of `hapi-svc`.
+- Inside the cluster, HAPI calls the CDRs and openFHIR with tokens of `hapi-svc`, and Idem with those of the organisation whose
+  patient it is (`org-a-svc`, `org-b-svc`, `org-c-svc`).
 
 Clients, roles and scopes are described in the [repo README](../../README.md#authentication).
 
@@ -179,6 +181,10 @@ What Unio, Idem and the second EHRbase do is described in the [repo README](../.
 
 - `unio.enabled` needs `idem.enabled`. With Idem on, HAPI reports every EHR to it, and can't create patients or store openEHR
   data while it is down.
+- With `idem.enabled`, HAPI has a tenant per organisation: `/fhir/org-a`, and with `ehrbase2.enabled` and `better.enabled` also
+  `org-b` and `org-c`. The Job `hapi-tenants` makes them after every install and upgrade. It waits up to
+  10 minutes for HAPI, and Helm waits for the Job; if that fails, `kubectl logs -n health-stack job/hapi-tenants` says why. Applications next to the stack need
+  the tenant in their FHIR address: `upstreams.fhirBase: http://hapi:8080/fhir/org-a` for freshehr-nictiz-ui.
 - The images of Unio and Idem are private. Create a pull secret from a GitHub token (classic) with the `read:packages`
   scope, and name it in `imagePullSecrets`. It replaces a pull secret of the service account on every pod.
 
@@ -238,6 +244,14 @@ The databases are only created on an empty Postgres volume. If a part was off du
 ```bash
 sed "s/__IDEM_DB_PASS__/$PW/" charts/health-stack/config/init-db-idem.sql.tpl |
   kubectl exec -i -n health-stack postgres-0 -- psql -v ON_ERROR_STOP=1 -U postgres
+```
+
+With `idem.enabled`, patients that HAPI already has belong to no organisation, and HAPI doesn't show them. **After** turning it
+on, this moves them to organisation A, with their ids and their EHRs in EHRbase:
+
+```bash
+kubectl exec -i -n health-stack postgres-0 -- psql -v ON_ERROR_STOP=1 -U postgres -d hapi < scripts/patients-to-org-a.sql
+kubectl rollout restart deploy/hapi -n health-stack
 ```
 
 ## Operations

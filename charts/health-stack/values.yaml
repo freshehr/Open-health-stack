@@ -93,7 +93,7 @@ images:
     # Explicit release tag (not `latest`): produced by CI's type=semver on the
     # matching `v0.4.0` git tag. Keep in step with Chart.yaml version and publish
     # the tag before `terraform apply`, else the pod pulls a nonexistent image.
-    tag: "0.5.1"
+    tag: "0.6.0"
     pullPolicy: IfNotPresent
   # Data-only image: the EPS FHIRConnect mappings + OPT, copied into the openFHIR
   # pod by an initContainer (built from docker/openfhir/bootstrap.Dockerfile).
@@ -161,8 +161,11 @@ secrets:
       # Unio looks patients up in Idem with this client. In the realm even without
       # Unio, because an existing realm is never updated.
       UNIO_CLIENT_SECRET: dev-unio-client-secret
-      # In the realm for the same reason, though only used with Idem and Better's CDR:
-      # organisation C's reports to its Idem, and each Idem's calls to the other.
+      # In the realm for the same reason, though only used with Idem: what HAPI reports
+      # the patients of each organisation with. The last three also need Better's CDR;
+      # IDEM_1 and IDEM_2 are each Idem's calls to the other.
+      ORG_A_SVC_SECRET: dev-org-a-svc-secret
+      ORG_B_SVC_SECRET: dev-org-b-svc-secret
       ORG_C_SVC_SECRET: dev-org-c-svc-secret
       IDEM_1_CLIENT_SECRET: dev-idem-1-client-secret
       IDEM_2_CLIENT_SECRET: dev-idem-2-client-secret
@@ -213,6 +216,10 @@ hapi:
   enabled: true
   replicas: 1
   image: {}            # falls back to .Values.images.hapi
+  # Makes HAPI's tenants, one per organisation (only with idem.enabled=true).
+  tenantsImage:
+    repository: curlimages/curl
+    tag: "8.11.1"
   # Non-secret env (was the hapi-env ConfigMap). Points at the in-cluster engine.
   env:
     OPENFHIR_BASE_URL: http://openfhir:8080

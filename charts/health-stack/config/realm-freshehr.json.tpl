@@ -124,7 +124,7 @@
     {
       "clientId": "hapi-svc",
       "name": "HAPI openFHIR interceptor",
-      "description": "client_credentials service account the HAPI interceptor uses for the HAPI->EHRbase and HAPI->openFHIR hops. Least privilege: optional scopes openfhir.map, and ITI-83/ITI-104 for Idem.",
+      "description": "client_credentials service account the HAPI interceptor uses for the HAPI->EHRbase and HAPI->openFHIR hops. Least privilege: optional scope openfhir.map.",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
@@ -177,9 +177,7 @@
         }
       ],
       "optionalClientScopes": [
-        "openfhir.map",
-        "ITI-83",
-        "ITI-104"
+        "openfhir.map"
       ]
     },
     {
@@ -201,9 +199,47 @@
       ]
     },
     {
+      "clientId": "org-a-svc",
+      "name": "Organisation A",
+      "description": "client_credentials service account that reports organisation A's patients to the Idem of community 1, and looks them up there.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__KC_ORG_A_SVC_SECRET__",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "ITI-83",
+        "ITI-104"
+      ]
+    },
+    {
+      "clientId": "org-b-svc",
+      "name": "Organisation B",
+      "description": "client_credentials service account that reports organisation B's patients to the Idem of community 1, and looks them up there.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "__KC_ORG_B_SVC_SECRET__",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "ITI-83",
+        "ITI-104"
+      ]
+    },
+    {
       "clientId": "org-c-svc",
       "name": "Organisation C",
-      "description": "client_credentials service account that reports organisation C's patients to the Idem of its community, and to no other.",
+      "description": "client_credentials service account that reports organisation C's patients to the Idem of community 2, and to no other.",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,

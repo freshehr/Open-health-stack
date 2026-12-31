@@ -35,7 +35,7 @@ PARTS = {
         card="Turns every saved record into a FHIR document, so that systems that only speak FHIR can read it too."),
     "hapi": dict(
         name="Patient register", note=["Who the patients are"],
-        link="HAPI FHIR", href="/fhir/Patient", colour="#fe933a",
+        link="HAPI FHIR", href="/fhir/org-a/Patient", colour="#fe933a",
         title="Patient register", account="A demo account",
         card="Knows the patients of organisation A by name, birth date and BSN, and keeps the FHIR version of "
              "their records. It registers each patient with Idem. Opens the patients as FHIR data."),
@@ -46,17 +46,17 @@ PARTS = {
         card="Keeps every record of organisation A. It holds no names, only a patient id. It has no screens "
              "of its own, so this opens its status page in Unio."),
     "ehrbase2": dict(
-        name="Clinical records", note=[],
+        name="Patients and records", note=[],
         link="EHRbase 2", href="/unio/ui/sources/ehrbase2", colour="#1b8a88",
-        title="openEHR repository of B", account="A Unio account",
-        card="Stands in for a second organisation. In this demo it has no EHR application of its own. "
-             "This opens its status page in Unio."),
+        title="Organisation B", account="A Unio account",
+        card="A second organisation, with patients and an openEHR repository of its own. In this demo it has no "
+             "EHR application. This opens the status page of the repository in Unio."),
     "better": dict(
-        name="Clinical records", note=[],
+        name="Patients and records", note=[],
         link="Better CDR", href="/unio/ui/sources/better", colour="#1b8a88",
-        title="openEHR repository of C", account="A Unio account",
-        card="The clinical data repository of Better, for a third organisation. In this demo it has no EHR "
-             "application of its own. This opens its status page in Unio."),
+        title="Organisation C", account="A Unio account",
+        card="A third organisation, outside the community of A and B. Its repository is the one of Better. In this "
+             "demo it has no EHR application. This opens the status page of the repository in Unio."),
     "unio": dict(
         name="Unio", note=["Asks every organisation", "and gives one answer"],
         link="Unio console", href="/unio/ui/", colour="#1b8a88",
@@ -64,11 +64,17 @@ PARTS = {
         card="Takes one question about a patient, asks each repository at the same time and returns one result "
              "that names its sources. It stores no records itself."),
     "idem": dict(
-        name="Idem", note=["Knows which records belong", "to the same person"],
+        name="Idem", note=["Links the patients", "of A and B"],
         link="Idem admin", href="/idem/ui/", colour="#5a4fcf",
         title="Patient identity registry", account="An Idem admin account",
-        card="Links the BSN of a patient to their record in each organisation. Unio asks it "
-             "which records to look for. In this demo it gets numbers only, no names."),
+        card="Every organisation tells it who its patients are, and which record is theirs. Unio asks it which "
+             "records to look for. It keeps no clinical data."),
+    "idem2": dict(
+        name="Idem", note=["The registry of C's community"],
+        link="Idem admin", href="/idem2/ui/", colour="#5a4fcf",
+        title="Identity registry of C", account="An Idem admin account",
+        card="C belongs to another community, which has an Idem of its own. For a patient without a BSN, the Idem of "
+             "A and B asks this one by name, and keeps only the numbers it gets back."),
     "asker": dict(
         name="The whole picture", note=["One question about a patient,", "across all organisations"],
         link="Unio playground", href="/unio/ui/playground", colour="#1b8a88",
@@ -90,9 +96,11 @@ INVENTORY = [
     ("EHRbase", [("openEHR API, organisation A", "/ehrbase/rest/openehr/v1", TOKEN)]),
     ("EHRbase 2", [("openEHR API, organisation B", "/ehrbase2/rest/openehr/v1", TOKEN)]),
     ("Better CDR", [("openEHR API, organisation C", "/better/rest/openehr/v1", TOKEN)]),
-    ("Idem", [("Idem admin", "/idem/ui/", "Account `admin@idem`"),
+    ("Idem", [("Idem admin, community of A and B", "/idem/ui/", "Account `admin@idem`"),
+              ("Idem admin, community of C", "/idem2/ui/", "Account `admin@idem`"),
               ("API of Idem admin", "/idem/admin", "Token of `admin@idem`, realm `idem-operators`")]),
-    ("HAPI FHIR", [("FHIR API, patients", "/fhir", TOKEN + ", or account `demo` in a browser")]),
+    ("HAPI FHIR", [(f"FHIR API, patients of organisation {o}", f"/fhir/org-{o.lower()}", TOKEN + ", or account `demo` in a browser")
+                   for o in "ABC"]),
     ("openFHIR", [("Mapping API", "/openfhir", TOKEN + " with scopes, see below")]),
     ("hades", [("FHIR terminology API", "/terminology/fhir", TOKEN)]),
     ("Keycloak", [("Access tokens", "/auth/realms/freshehr/protocol/openid-connect/token", "Client `api-client`"),
@@ -261,10 +269,16 @@ def row(key, name, x, y, w, h=108):
                 + (link(key, tx, low) if "href" in p else text("label", tx, low, p["product"])))
 
 
+def small_idem(x, y, w):
+    return part("idem2", (x - 4, y - 42, w, 84),
+                logo("idem", "mark", x + 48, y - 29, 58, True) + text("name", x + 112, y - 16, PARTS["idem2"]["name"])
+                + text("note", x + 112, y + 5, PARTS["idem2"]["note"]) + link("idem2", x + 112, y + 29))
+
+
 def wide():
     ux, uy, r = 640, 540, 92
     px, pw = 1050, 340                                      # the panels of the organisations
-    hapi, ehrbase, idem, ehrbase2, better = 126, 252, 440, 618, 775      # their heights
+    hapi, ehrbase, idem, ehrbase2, idem2, better = 126, 252, 426, 590, 742, 880      # their heights
     s = Lines("w")
     fire = s.gradient("fire", (222, 0), (455, 0), (0, INK), (0.45, FIRE_3), (1, FIRE_1))
     cool = s.gradient("cool", (735, 0), (px, 0), (0, FIRE_1), (1, INK))
@@ -283,7 +297,9 @@ def wide():
     s.add("unio better", f"M{x},{uy} C920,{uy} 880,{better} {px},{better}", out, 2, 0.7)
     s.add("idem hapi", f"M{px + 48},326 V{idem - 52}", VIOLET, 2, None, "1 7")
     s.add("idem ehrbase2", f"M{px + 48},{idem + 52} V{ehrbase2 - 47}", VIOLET, 2, None, "1 7")
-    s.add("idem better", f"M{px + 48},{ehrbase2 + 49} V{better - 47}", VIOLET, 2, None, "1 7")
+    s.add("unio idem2", f"M{x},{uy} C920,{uy} 880,{idem2} {px + 8},{idem2}", who, 2.5, 0.3)
+    s.add("idem2 better", f"M{px + 48},{idem2 + 36} V{better - 47}", VIOLET, 2, None, "1 7")
+    s.add("idem idem2", f"M{px + pw - 30},{idem} C{px + pw + 34},{idem} {px + pw + 34},{idem2} {px + pw - 30},{idem2}", VIOLET, 2, None, "1 7")
     o = rings(ux, uy, (165, 250)) + panel(px, 58, pw, 262) + panel(px, ehrbase2 - 42, pw, 84)
     o += panel(px, better - 42, pw, 84) + s.draw()
     o += text("label", px + pw / 2, 44, "care organisation A", "middle")
@@ -309,13 +325,14 @@ def wide():
     o += card("openfhir", 450, 270, "top", 145) + card("unio", ux - 145, uy - r - 16, "bottom", 145)
     o += card("hapi", px + 25, hapi + 64, "top", 145) + card("ehrbase", px + 25, ehrbase + 62, "top", 145)
     o += card("idem", px + 25, idem - 58, "bottom", 145) + card("ehrbase2", px + 25, ehrbase2 - 50, "bottom", 145)
-    o += card("better", px + 25, better - 50, "bottom", 145)
-    return "0 0 1440 860", o
+    o += small_idem(px, idem2, pw)
+    o += card("better", px + 25, better - 50, "bottom", 145) + card("idem2", px + 25, idem2 - 44, "bottom", 145)
+    return "0 0 1440 940", o
 
 
 def narrow():
     px, pw = 66, 340
-    ehr, of, hapi, ehrbase, idem, ehrbase2, better, uy, asker = 74, 330, 512, 638, 790, 938, 1076, 1254, 1516
+    ehr, of, hapi, ehrbase, idem, ehrbase2, idem2, better, uy, asker = 74, 330, 512, 638, 790, 938, 1082, 1212, 1390, 1652
     ux, r = 160, 78
     s = Lines("n")
     fire = s.gradient("fire", (0, ehr + 160), (0, of - 44), (0, INK), (0.45, FIRE_3), (1, FIRE_1))
@@ -333,7 +350,9 @@ def narrow():
     s.add("asker unio", f"M210,{asker - 54} C210,{asker - 84} {ux},{asker - 90} {ux},{uy + r + 5}", ask, 2.5, 0.5)
     s.add("idem hapi", f"M{px + 48},{ehrbase + 70} V{idem - 48}", VIOLET, 2, None, "1 7")
     s.add("idem ehrbase2", f"M{px + 48},{idem + 48} V{ehrbase2 - 47}", VIOLET, 2, None, "1 7")
-    s.add("idem better", f"M{px + 48},{ehrbase2 + 49} V{better - 47}", VIOLET, 2, None, "1 7")
+    s.add("unio idem2", f"M{ux},{y} C{ux},{y - 30} 47,{y - 20} 47,{y - 80} V{idem2 + 40} C47,{idem2 + 12} 50,{idem2} {px + 8},{idem2}", VIOLET, 2.5)
+    s.add("idem2 better", f"M{px + 48},{idem2 + 36} V{better - 47}", VIOLET, 2, None, "1 7")
+    s.add("idem idem2", f"M{px + pw - 24},{idem} C{px + pw + 26},{idem} {px + pw + 26},{idem2} {px + pw - 24},{idem2}", VIOLET, 2, None, "1 7")
     o = rings(ux, uy, (130,)) + f'<rect x="{ux + r + 8}" y="{uy - 66}" width="60" height="134" fill="{GROUND}"/>\n'
     o += panel(px, hapi - 62, pw, 254) + panel(px, ehrbase2 - 42, pw, 84)
     o += panel(px, better - 42, pw, 84) + s.draw()
@@ -351,10 +370,11 @@ def narrow():
     o += part("idem", (px - 2, idem - 52, pw, 128),
               logo("idem", "mark", px + 48, idem - 40, 80, True) + logo("idem", "word", px + 104, idem - 48)
               + text("note", px + 104, idem + 20, PARTS["idem"]["note"]) + link("idem", px + 104, idem + 64))
+    o += small_idem(px, idem2, pw)
     o += part("unio", (ux - r - 8, uy - r - 6, 330, 2 * r + 12),
               logo("unio", "mark", ux, uy - r, 2 * r, True) + logo("unio", "word", ux + r + 14, uy - 58)
               + text("note", ux + r + 14, uy + 12, PARTS["unio"]["note"]) + link("unio", ux + r + 14, uy + 58))
-    return "4 10 424 1724", o
+    return "4 10 432 1860", o
 
 
 def figure(name, drawing):

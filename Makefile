@@ -15,6 +15,9 @@ TF_ENV := terraform/envs/hetzner
 IMAGE_ORG ?= ghcr.io/freshehr
 IMAGE_TAG ?= latest
 
+# For a comma inside a function call.
+, := ,
+
 # Extra args for `docker compose`.
 PROFILE ?=
 # FEDERATION=1 adds Unio (federation gateway + console), Idem (PIX manager) and
@@ -31,8 +34,12 @@ override FEDERATION := 1
 endif
 export FEDERATION
 export BETTER
-# Where HAPI keeps the EHR a patient has in each CDR: in Idem when it runs.
-export INTERCEPTOR_PIX_MODE := $(if $(filter 1,$(FEDERATION)),pixm,local)
+# The organisations HAPI has patients of: parts of docker/hapi/application.yml, and the
+# tenants that hapi-tenants makes. Without federation it has no tenants.
+ifeq ($(FEDERATION),1)
+export HAPI_PROFILES := federation,ehrbase2$(if $(filter 1,$(BETTER)),$(,)better)
+export HAPI_TENANTS := 1:org-a 2:org-b$(if $(filter 1,$(BETTER)), 3:org-c)
+endif
 # Whether Idem looks for patients without a BSN at community 2, which needs its Idem.
 export IDEM_DISCOVERY_ENABLED := $(if $(filter 1,$(BETTER)),true,false)
 # nginx's https ports for Unio and the Idems, or nothing.
@@ -384,12 +391,12 @@ helm-render: ## Render the chart to stdout (ENV=hetzner|dev)
 .PHONY: helm-dev
 helm-dev: ## Install the chart on kind/minikube (values-dev; placeholder secrets + openfhir-license required)
 	helm upgrade --install health-stack $(CHART) -n $(NS) --create-namespace \
-		-f $(CHART)/values-dev.yaml
+		-f $(CHART)/values-dev.yaml --timeout 15m
 
 .PHONY: helm-install
 helm-install: ## Install the chart (ENV=hetzner|dev; needs real Secrets pre-created; set DOMAIN=...)
 	helm upgrade --install health-stack $(CHART) -n $(NS) --create-namespace \
-		-f $(CHART)/values-$(ENV).yaml $(if $(DOMAIN),--set ingress.host=$(DOMAIN),)
+		-f $(CHART)/values-$(ENV).yaml --timeout 15m $(if $(DOMAIN),--set ingress.host=$(DOMAIN),)
 	@echo "Standalone install: create Secrets from $(CHART)/secrets.example.yaml + the openfhir-license Secret."
 	@echo "(Via Terraform on Hetzner they are generated for you — see docs/hetzner.md > Credentials.)"
 

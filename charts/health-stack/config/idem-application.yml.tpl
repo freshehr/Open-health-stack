@@ -1,7 +1,7 @@
 # Idem of community 1 (organisations A and B), its PIX manager (idem.enabled=true). Mirrors
 # docker/idem/application.yml. __DOMAIN__ comes from ingress.host, __CONSOLE__ from
 # idem.console.enabled and __DISCOVERY__ from better.enabled; the logins come from Secrets.
-# HAPI's openFHIR interceptor reports every EHR here (ITI-104), and both HAPI and
+# HAPI's openFHIR interceptor reports every EHR of A and B here (ITI-104), and both HAPI and
 # Unio look them up (ITI-83). Community 2 (organisation C) has an Idem of its own, see
 # idem2-application.yml.tpl.
 
@@ -56,20 +56,27 @@ idem:
       name: BSN
       trusted: true
       one-per-person: true
-    # interceptor.pix.patient-id-system in application.yml.tpl
-    - system: http://hapi:8080/fhir/Patient
-      name: HAPI Patient id
+    # patient-id-system of the tenants in application.yml.tpl
+    - system: http://hapi:8080/fhir/org-a/Patient
+      name: "Organisation A: patient id"
+      trusted: true
+    - system: http://hapi:8080/fhir/org-b/Patient
+      name: "Organisation B: patient id"
       trusted: true
     # One per CDR: <baseUrl>/openehr/ehr-id with the baseUrl of cdrs.yml.tpl,
     # which is <baseUrl>/ehr-id with the one in Unio's registry. All three must
     # agree, or Unio reports the patient as having no EHR there.
-    # Only source-client-id may report EHRs of a CDR; anyone else gets a 403.
+    # Only source-client-id may report EHRs of a CDR.
+    # An EHR id is told to the organisation itself and to Unio. To anyone else the
+    # domain is unknown (release-to).
     - system: http://ehrbase:8080/ehrbase/rest/openehr/ehr-id
       name: "Organisation A: EHR id"
-      source-client-id: hapi-svc
+      source-client-id: org-a-svc
+      release-to: [org-a-svc, unio]
     - system: http://ehrbase2:8080/ehrbase2/rest/openehr/ehr-id
       name: "Organisation B: EHR id"
-      source-client-id: hapi-svc
+      source-client-id: org-b-svc
+      release-to: [org-b-svc, unio]
     # Community 2's domains (better.enabled=true). Only its own Idem takes reports for
     # them. Here they are kept for the patients that were found there, without a name.
     - system: urn:oid:2.999.2.1
@@ -79,6 +86,7 @@ idem:
     - system: http://better:8080/better/rest/openehr/ehr-id
       name: "Organisation C: EHR id"
       community: urn:oid:2.999.2
+      release-to: [unio]
   # For all calls to elsewhere, except patient discovery.
   subscriptions:
     ssl-bundle: internal

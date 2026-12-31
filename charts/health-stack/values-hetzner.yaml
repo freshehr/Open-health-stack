@@ -47,7 +47,7 @@ clusterIssuer:
 images:
   hapi:
     repository: ghcr.io/freshehr/hapi-openfhir
-    tag: "0.5.1"
+    tag: "0.6.0"
   ipsMappings:
     repository: ghcr.io/freshehr/fhirconnect-eps-mappings
     tag: "0.5.1"
@@ -170,6 +170,8 @@ secrets:
       OAUTH2_PROXY_CLIENT_SECRET: ""
       OAUTH2_PROXY_COOKIE_SECRET: ""
       UNIO_CLIENT_SECRET: ""
+      ORG_A_SVC_SECRET: ""
+      ORG_B_SVC_SECRET: ""
       ORG_C_SVC_SECRET: ""
       IDEM_1_CLIENT_SECRET: ""
       IDEM_2_CLIENT_SECRET: ""

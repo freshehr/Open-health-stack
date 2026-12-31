@@ -80,21 +80,90 @@ interceptor:
   # CDR connection registry (EHRbase). See cdrs.yml.
   cdrs-config-file: /etc/cdrs.yml
 
-  # Where the EHR a patient has in each CDR is kept. `local`: on the Patient in
-  # HAPI only. `pixm` (idem.enabled=true): in Idem, so that Unio can find them too;
-  # HAPI then can't create patients or store openEHR data while Idem is down.
-  # Every CDR in cdrs.yml needs a domain in idem-application.yml.tpl.
+  # Where the EHR a patient has in each CDR is kept. `local`: on the Patient in HAPI only.
+  # With federation it is `pixm`, see below.
   pix:
-    mode: __PIX_MODE__
-    base-url: http://idem:8080/fhir
-    patient-id-system: http://hapi:8080/fhir/Patient
-    reported-identifier-systems:
-      - http://fhir.nl/fhir/NamingSystem/bsn
-    oauth2:
-      token-url: http://keycloak:8080/auth/realms/freshehr/protocol/openid-connect/token
-      client-id: hapi-svc
-      client-secret: __KC_HAPI_SVC_SECRET__
-      scope: ITI-83 ITI-104
+    mode: local
 
   ips:
     template-id: International Patient Summary
+
+# ── Organisations (federation only) ──────────────────────────────────────────
+# With federation, HAPI holds the patients of several organisations, each in a tenant of its
+# own: /fhir/org-a/Patient, /fhir/org-b/Patient. An organisation has its own CDR, its own
+# patient ids and its own client at the Idem of its community. /fhir/Patient then
+# answers 400. The tenants themselves are made by create-tenants.sh.
+#
+# Which of these parts count is in SPRING_PROFILES_ACTIVE (templates/hapi.yaml): `federation` with
+# idem.enabled, and then `ehrbase2` and `better` when those CDRs are enabled.
+# The server doesn't start if a tenant names a CDR that isn't in cdrs.yml.
+---
+spring:
+  config:
+    activate:
+      on-profile: federation
+
+hapi:
+  fhir:
+    partitioning:
+      request_tenant_partitioning_mode: true
+    # Not HAPI's own numbers. Unio refuses a query by patient id if the id occurs anywhere in
+    # what it sends to a CDR, and a short number is soon part of an EHR id.
+    server_id_strategy: UUID
+
+interceptor:
+  pix:
+    # In Idem, so that Unio can find the EHRs too. HAPI then can't create patients or
+    # store openEHR data while Idem is down.
+    mode: pixm
+    base-url: http://idem:8080/fhir
+    # Name, birth date and gender are reported as well.
+    reported-identifier-systems:
+      - http://fhir.nl/fhir/NamingSystem/bsn
+    # A tenant only adds its own client.
+    oauth2:
+      token-url: http://keycloak:8080/auth/realms/freshehr/protocol/openid-connect/token
+      scope: ITI-83 ITI-104
+  tenants:
+    # Each patient-id-system is a domain in idem-application.yml.tpl, and each client the
+    # source-client-id of the ehr-id domain of the CDR.
+    org-a:
+      cdrs: [local]
+      pix:
+        patient-id-system: http://hapi:8080/fhir/org-a/Patient
+        oauth2:
+          client-id: org-a-svc
+          client-secret: __KC_ORG_A_SVC_SECRET__
+---
+spring:
+  config:
+    activate:
+      on-profile: ehrbase2
+
+interceptor:
+  tenants:
+    org-b:
+      cdrs: [ehrbase2]
+      pix:
+        patient-id-system: http://hapi:8080/fhir/org-b/Patient
+        oauth2:
+          client-id: org-b-svc
+          client-secret: __KC_ORG_B_SVC_SECRET__
+---
+spring:
+  config:
+    activate:
+      on-profile: better
+
+interceptor:
+  tenants:
+    # Community 2: another Idem, with its domains in idem2-application.yml.tpl.
+    org-c:
+      cdrs: [better]
+      pix:
+        base-url: http://idem2:8080/fhir
+        # An OID, because patient discovery can't carry anything else.
+        patient-id-system: urn:oid:2.999.2.1
+        oauth2:
+          client-id: org-c-svc
+          client-secret: __KC_ORG_C_SVC_SECRET__

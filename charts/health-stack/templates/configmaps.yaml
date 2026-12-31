@@ -9,7 +9,8 @@ __PLACEHOLDER__ tokens replaced from .Values.secrets.values and shipped as
 SECRETS rather than ConfigMaps:
 
   - application.yml → hapi-config Secret  (interceptor's hapi-svc OAuth client secret,
-                                           openfhir.oauth2 block)
+                                           openfhir.oauth2 block; those of the
+                                           organisations' clients at Idem)
   - cdrs.yml    → hapi-cdrs Secret       (interceptor's hapi-svc OAuth client secret)
   - init-db.sql → postgres-init-sql Secret (CREATE USER ... PASSWORD)
 
@@ -32,7 +33,9 @@ stringData:
   application.yml: |-
 {{ .Files.Get "config/application.yml.tpl"
      | replace "__KC_HAPI_SVC_SECRET__" (required "secrets.values.keycloak.HAPI_SVC_SECRET is required" $v.keycloak.HAPI_SVC_SECRET)
-     | replace "__PIX_MODE__" (ternary "pixm" "local" .Values.idem.enabled)
+     | replace "__KC_ORG_A_SVC_SECRET__" (required "secrets.values.keycloak.ORG_A_SVC_SECRET is required" $v.keycloak.ORG_A_SVC_SECRET)
+     | replace "__KC_ORG_B_SVC_SECRET__" (required "secrets.values.keycloak.ORG_B_SVC_SECRET is required" $v.keycloak.ORG_B_SVC_SECRET)
+     | replace "__KC_ORG_C_SVC_SECRET__" (required "secrets.values.keycloak.ORG_C_SVC_SECRET is required" $v.keycloak.ORG_C_SVC_SECRET)
      | indent 4 }}
 ---
 apiVersion: v1

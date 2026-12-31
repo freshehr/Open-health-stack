@@ -18,7 +18,7 @@ flowchart TB
 
   subgraph orgA["ORGANISATION A"]
     ehrA["<b>EHR application</b><br/>Nictiz demo EHR"]
-    patA["<b>Patient store</b><br/>HAPI<br/><i>name, birth date, BSN</i>"]
+    patA["<b>Patient store</b><br/>HAPI, tenant A<br/><i>name, birth date, BSN</i>"]
     cdrA[("<b>CDR</b><br/>EHRbase<br/><i>clinical data</i>")]
     ehrA --> patA
     ehrA --> cdrA
@@ -26,7 +26,7 @@ flowchart TB
 
   subgraph orgB["ORGANISATION B"]
     ehrB["<b>EHR application</b><br/>not in our demo"]
-    patB["<b>Patient store</b><br/>not in our demo"]
+    patB["<b>Patient store</b><br/>HAPI, tenant B"]
     cdrB[("<b>CDR</b><br/>EHRbase 2<br/><i>clinical data</i>")]
     ehrB --> patB
     ehrB --> cdrB
@@ -34,7 +34,7 @@ flowchart TB
 
   subgraph orgC["ORGANISATION C"]
     ehrC["<b>EHR application</b><br/>not in our demo"]
-    patC["<b>Patient store</b><br/>not in our demo"]
+    patC["<b>Patient store</b><br/>HAPI, tenant C"]
     cdrC[("<b>CDR</b><br/>Better<br/><i>clinical data</i>")]
     ehrC --> patC
     ehrC --> cdrC
@@ -56,12 +56,13 @@ flowchart TB
   classDef org fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef common fill:#5a3a12,stroke:#d98a2b,color:#fff
   classDef missing fill:#f4f4f4,stroke:#999,color:#555,stroke-dasharray:5 4
-  class ehrA,patA,cdrA,cdrB,cdrC org
+  class ehrA,patA,cdrA,patB,cdrB,patC,cdrC org
   class unio,idem,idem2 common
-  class ehrB,patB,ehrC,patC missing
+  class ehrB,ehrC missing
 ```
 
-- **The patient store (HAPI)** belongs to one organisation and is the source for its patients.
+- **The patient store** belongs to one organisation and is the source for its patients. All three are one HAPI, with a
+  tenant per organisation (`/fhir/org-a`, `org-b` and `org-c`), which saves running three. A tenant sees nothing of another.
 - **Idem** links the patients of its community: this BSN is EHR `x` in CDR A and `y` in CDR B. It holds no clinical data.
 - **The two Idems** need each other only for a patient without a BSN, see the
   [README](../README.md#a-second-community-with-betters-cdr).
@@ -69,9 +70,8 @@ flowchart TB
 - **An organisation's own EHR** needs neither for its daily work on its own data. In our setup, HAPI does need Idem to
   create a patient.
 
-In our demo, organisation B is only a CDR, and C a CDR with an Idem. HAPI of organisation A creates patients at B too, if a
-request says so in the header `X-OpenEhrCdr: ehrbase2`; the demo EHR doesn't send it. It can't do so at C, which is another
-community: only C itself reports its patients to its Idem. In our demo, `make verify` does that.
+In our demo, organisations B and C have no EHR application: the demo EHR works for A only, with `/fhir/org-a` as its FHIR
+address (`upstreams.fhirBase` in its chart, `FHIR_BASE` locally). Patients at B and C are created through HAPI's API.
 
 C has a CDR from another vendor, [Better](../charts/health-stack/README.md#betters-cdr), to show that the federation
 isn't tied to EHRbase: Unio talks to all three through the same openEHR REST API and with the same tokens.
@@ -93,7 +93,7 @@ flowchart TB
   edge["<b>ingress-nginx</b><br/>freshehr.syntaric.com<br/>/fhir /ehrbase /ehrbase2 /openfhir<br/>/terminology /unio /idem /idem2 /auth<br/>/better/rest/openehr/v1"]
 
   subgraph fhir["FHIR"]
-    hapi["<b>HAPI FHIR</b><br/>Patients with names, FHIR Bundles<br/>+ openFHIR interceptor"]
+    hapi["<b>HAPI FHIR</b><br/>Patients with names, FHIR Bundles,<br/>per organisation<br/>+ openFHIR interceptor"]
     openfhir["<b>openFHIR</b><br/>maps openEHR ⇄ FHIR"]
     hades["<b>hades</b><br/>terminology"]
   end
@@ -120,10 +120,12 @@ flowchart TB
   bff -->|"Patient, Bundle"| hapi
   bff -->|"$tofhir"| openfhir
   bff -->|"EHR_STATUS, compositions, AQL"| ehr1
-  hapi -->|"look up and report<br/>EHR ids"| idem
+  hapi -->|"look up and report<br/>patients of A and B"| idem
   hapi -->|"create EHR"| ehr1
-  hapi -.->|"IPS documents<br/>posted to /fhir"| openfhir
-  hapi -.->|"only with header<br/>X-OpenEhrCdr"| ehr2
+  hapi -.->|"IPS documents<br/>posted to HAPI"| openfhir
+  hapi -.->|"create EHR<br/>for B"| ehr2
+  hapi -.->|"create EHR<br/>for C"| ehr3
+  hapi -.->|"patients of C"| idem2
   unio -.->|"which EHRs<br/>has this BSN?"| idem
   unio -.->|AQL| ehr1
   unio -.->|AQL| ehr2
@@ -132,7 +134,7 @@ flowchart TB
   idem -.->|"patients without<br/>a BSN"| idem2
 
   linkStyle 0,1,6,7,8,9,10 stroke:#4a90d9,stroke-width:3px
-  linkStyle 2,3,4,5,11,12,13,14,15,16,17,18 stroke:#a0a040,stroke-width:1.5px
+  linkStyle 2,3,4,5,11,12,13,14,15,16,17,18,19,20 stroke:#a0a040,stroke-width:1.5px
   classDef used fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef other fill:#3d3d2a,stroke:#b0b04a,color:#fff
   class bff,proxy1,hapi,openfhir,idem,ehr1 used
@@ -142,7 +144,7 @@ flowchart TB
 Not drawn:
 
 - **Keycloak** issues every token. The backend of the demo EHR calls EHRbase and openFHIR as `nictiz-ui-svc`, HAPI calls
-  the CDRs, openFHIR and Idem as `hapi-svc`. Unio passes on the token of whoever asks. The demo EHR calls HAPI without a token, inside the cluster.
+  the CDRs and openFHIR as `hapi-svc`, and Idem as the organisation of the patient (`org-a-svc`). Unio passes on the token of whoever asks. The demo EHR calls HAPI without a token, inside the cluster.
 - **Postgres** is shared, with a database per service. Better also has an OpenSearch (its search index),
   and hades has its own files.
 - The demo EHR asks hades only whether it is up.
@@ -152,11 +154,11 @@ Who holds what about a patient:
 | | Name, birth date, gender | BSN | HAPI Patient id | EHR id | Clinical data |
 |---|---|---|---|---|---|
 | HAPI | yes | yes | yes | yes, a copy | FHIR Bundles made from compositions |
-| Idem | **no** | yes | yes | yes, one record per CDR | no |
+| Idem | yes, no address or phone number | yes | yes | yes, one record per CDR | no |
 | EHRbase | no | no | yes, as the EHR's subject | yes | compositions |
-| EHRbase 2 | no | no | no, only Idem has the link | yes | compositions |
-| Idem 2 | as far as C reports it | as far as C reports it | no | yes, of C's patients | no |
-| Better | no | no | no | yes | compositions |
+| EHRbase 2 | no | no | no, only HAPI and Idem have the link | yes | compositions |
+| Idem 2 | as Idem, of C's patients | yes | yes | yes | no |
+| Better | no | no | no, only HAPI and Idem 2 have the link | yes | compositions |
 
 ## 1. A patient is created
 
@@ -170,17 +172,14 @@ sequenceDiagram
   participant E as EHRbase
 
   U->>B: POST /api/patients (name, birth date, gender, BSN)
-  B->>H: POST /fhir/Patient (everything)
+  B->>H: POST /fhir/org-a/Patient (everything)
   Note over H: Patient saved, not yet committed
   H->>I: ITI-83: EHR id for this Patient id? And for this BSN?
   I-->>H: not found
   H->>E: POST /ehr (empty, no subject)
   E-->>H: EHR id
   H->>H: add the EHR id to the Patient
-  rect rgba(220, 80, 80, 0.2)
-    H->>I: ITI-104: PUT Patient with identifiers only<br/>(EHR id, HAPI Patient id, BSN)
-    Note over H,I: Name, birth date and gender are left out here
-  end
+  H->>I: ITI-104: PUT Patient with its EHR id, HAPI Patient id, BSN,<br/>name, birth date and gender
   I-->>H: stored
   Note over H: commit
   H-->>B: 201, Patient with its EHR id
@@ -191,7 +190,7 @@ sequenceDiagram
 
 - If Idem or EHRbase fails before the commit, HAPI rolls the patient back.
 - If Idem already knows an EHR for the BSN, HAPI links that one and creates none.
-- Without a BSN, Idem gets only the EHR id and the HAPI Patient id, so Unio can't find the patient by BSN.
+- Without a BSN, Unio finds the patient by the HAPI Patient id only.
 
 ## 2. A composition is created
 
@@ -222,7 +221,7 @@ sequenceDiagram
   B-->>U: Bundle
   U->>B: store the Bundle
   Note over B: removes the IPS profile, adds the Patient id<br/>and the composition uid
-  B->>H: POST /fhir/Bundle
+  B->>H: POST /fhir/org-a/Bundle
   H-->>B: 201, Bundle id
   B-->>U: Bundle id
 ```
@@ -244,7 +243,7 @@ sequenceDiagram
   participant E as EHRbase
 
   U->>B: open the patient
-  B->>H: GET /fhir/Patient/{id}
+  B->>H: GET /fhir/org-a/Patient/{id}
   H-->>B: name, birth date, BSN
   B-->>U: patient header
   par which EHR?
@@ -259,7 +258,7 @@ sequenceDiagram
     B-->>U: templates
   and which FHIR Bundles?
     U->>B: GET /api/patients/{id}/bundles
-    B->>H: GET /fhir/Bundle?identifier={id}
+    B->>H: GET /fhir/org-a/Bundle?identifier={id}
     H-->>B: Bundles
     B-->>U: Bundles
   end
@@ -274,7 +273,7 @@ sequenceDiagram
     B-->>U: filled form
   else open its FHIR summary
     U->>B: GET Bundle
-    B->>H: GET /fhir/Bundle/{id}
+    B->>H: GET /fhir/org-a/Bundle/{id}
     H-->>B: Bundle
     B-->>U: patient summary
   end

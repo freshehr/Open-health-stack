@@ -44,7 +44,8 @@ idem:
       name: BSN
       trusted: true
       one-per-person: true
-    # Has to be an OID, because XCPD can't carry anything else.
+    # patient-id-system of HAPI's tenant org-c. Has to be an OID, because XCPD can't
+    # carry anything else.
     - system: urn:oid:2.999.2.1
       name: "Organisation C: patient id"
       trusted: true
@@ -52,6 +53,7 @@ idem:
     - system: http://better:8080/better/rest/openehr/ehr-id
       name: "Organisation C: EHR id"
       source-client-id: org-c-svc
+      release-to: [org-c-svc, unio, community-1]
   subscriptions:
     # Where changes may be sent: community 1's Idem.
     allowed-hosts: [idem]
