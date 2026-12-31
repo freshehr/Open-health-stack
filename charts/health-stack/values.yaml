@@ -333,7 +333,7 @@ unio:
   image:
     repository: ghcr.io/syntaric/unio
     # Must match the compose tag (docker/docker-compose.yml).
-    tag: 1.6.0
+    tag: 1.7.0
     pullPolicy: IfNotPresent
   resources: {}
   readiness:

@@ -301,7 +301,7 @@ services:
   # ── Unio (openEHR federation gateway + console, profile `federation`) ─────
   unio:
     # Private package: `docker login ghcr.io` with read access first.
-    image: ghcr.io/syntaric/unio:1.6.0
+    image: ghcr.io/syntaric/unio:1.7.0
     container_name: freshehr-unio
     profiles: [federation]
     environment:
