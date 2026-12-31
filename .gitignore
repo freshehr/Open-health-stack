@@ -18,6 +18,12 @@ secrets.yml
 docker/openfhir/license/*.json
 openfhir-license.json
 
+# ── Better CDR licence (vendor-provided, never commit) ──────────────────
+*.license
+
+# ── Database dumps (patient data and credentials, never commit) ─────────
+*.dump
+
 # ── HAPI interceptor JAR (fetched into the image at build time, never here) ──
 # The Dockerfile downloads the pinned release asset directly; no local copy is
 # a build input. Kept ignored so a stray/manual jar can't be committed.

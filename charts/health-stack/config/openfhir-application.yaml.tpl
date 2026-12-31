@@ -46,7 +46,7 @@ openfhir:
   # STARTUP bootstrap below runs outside any request context and writes under
   # the engine's internal fallback tenant ("123") — invisible to freshehr
   # tokens. POST /$bootstrap with a token is the canonical loading path in
-  # protected mode (see the chart README runbook).
+  # protected mode (see "After the first install" in the chart README).
   protected: true
 
   # postgres | mongo — this stack runs Postgres (the shared `postgres` StatefulSet).

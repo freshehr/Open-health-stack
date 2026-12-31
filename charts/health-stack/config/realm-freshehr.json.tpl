@@ -7,7 +7,36 @@
     "realm": [
       {
         "name": "USER",
-        "description": "EHRbase non-admin API access (SECURITY_OAUTH2USERROLE)"
+        "description": "Access to the CDRs: EHRbase non-admin API (SECURITY_OAUTH2USERROLE), and Better through the roles below",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "BETTER_ROLE_READ",
+            "BETTER_ROLE_WRITE",
+            "BETTER_ROLE_WRITE_EHR",
+            "BETTER_ROLE_QUERY"
+          ]
+        }
+      },
+      {
+        "name": "BETTER_ROLE_READ",
+        "description": "Better CDR: read. Better takes off the prefix BETTER_"
+      },
+      {
+        "name": "BETTER_ROLE_WRITE",
+        "description": "Better CDR: store compositions"
+      },
+      {
+        "name": "BETTER_ROLE_WRITE_EHR",
+        "description": "Better CDR: create and change EHRs"
+      },
+      {
+        "name": "BETTER_ROLE_QUERY",
+        "description": "Better CDR: run AQL"
+      },
+      {
+        "name": "BETTER_ROLE_TEMPLATE_ADMIN",
+        "description": "Better CDR: upload templates"
       },
       {
         "name": "ADMIN",
@@ -206,7 +235,8 @@
       "serviceAccountClientId": "api-client",
       "realmRoles": [
         "USER",
-        "admin"
+        "admin",
+        "BETTER_ROLE_TEMPLATE_ADMIN"
       ]
     },
     {

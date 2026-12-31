@@ -1,0 +1,5 @@
+Put the licence of Better's CDR in this folder, named:
+
+    BetterEhrServer.license
+
+Only `BETTER=1` needs it. Git ignores it (*.license in .gitignore): never commit it.

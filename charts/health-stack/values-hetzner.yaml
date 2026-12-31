@@ -105,7 +105,7 @@ postgres:
 
 # ── Federation: Unio (gateway + console), Idem (PIX manager), a second EHRbase ──
 # A cluster that was installed without these needs preparation BEFORE they are turned
-# on: see the runbook under "Federation" in the chart README. While Idem is down, HAPI
+# on: see "Turning it on in a running cluster" in the chart README. While Idem is down, HAPI
 # can't create patients or store openEHR data.
 #
 # Pull secret for the private images of Unio and Idem. Create it by hand. It goes on
@@ -123,6 +123,11 @@ idem:
     enabled: true
 
 ehrbase2:
+  enabled: true
+
+# Better's CDR. Needs the Secrets better-license and better-pull BEFORE it is turned on:
+# see "Better's CDR" in the chart README.
+better:
   enabled: true
 
 unio:
@@ -174,3 +179,5 @@ secrets:
     idem:
       IDEM_POSTGRES_PASSWORD: ""
       ADMIN_PASSWORD: ""
+    better:
+      DB_PASS: ""

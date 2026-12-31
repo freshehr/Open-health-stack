@@ -13,7 +13,7 @@ metadata:
     #
     #   health-stack              /fhir           HAPI          — edge OAuth (auth-url), no rewrite
     #   health-stack-ehrbase      /ehrbase        EHRbase       — NO edge auth, no rewrite
-    #                             + /ehrbase2 when enabled
+    #                             + /ehrbase2 and Better's openEHR API when enabled
     #   health-stack-openfhir     /openfhir       openFHIR      — NO edge auth (native), + rewrite
     #   health-stack-terminology  /terminology    hades         — edge OAuth (auth-url), + rewrite
     #   health-stack-auth         /auth, /oauth2  keycloak/o2p  — public, no rewrite
@@ -119,6 +119,17 @@ spec:
                 name: ehrbase2
                 port:
                   number: {{ .Values.ehrbase.service.port }}
+          {{- end }}
+          {{- if .Values.better.enabled }}
+          # Validates natively too. Only its openEHR API: /better/health shows the licence
+          # to anyone, without a token.
+          - path: /better/rest/openehr/v1/
+            pathType: Prefix
+            backend:
+              service:
+                name: better
+                port:
+                  number: 8080
           {{- end }}
 {{- end }}
 ---

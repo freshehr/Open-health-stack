@@ -1,7 +1,7 @@
 # The stack and the Nictiz demo EHR
 
 How the demo EHR (`nictiz-demo.freshehr.com`, repo `freshehr-nictiz-ui`) uses this stack on Hetzner. For servers, pods
-and ingress details, see [hetzner-architecture.md](hetzner-architecture.md).
+and ingress details, see [hetzner.md](hetzner.md).
 
 ## The functional picture
 
@@ -35,31 +35,44 @@ flowchart TB
     ehrB --> cdrB
   end
 
+  subgraph orgC["ORGANISATION C"]
+    ehrC["<b>EHR application</b><br/>not in our demo"]
+    patC["<b>Patient store</b><br/>not in our demo"]
+    cdrC[("<b>CDR</b><br/>Better<br/><i>clinical data</i>")]
+    ehrC --> patC
+    ehrC --> cdrC
+  end
+
   asker -->|"1 · all data for<br/>this BSN"| unio
   patA ==>|"registers its patients"| idem
   patB ==>|"registers its patients"| idem
+  patC ==>|"registers its patients"| idem
   unio -->|"3 · query"| cdrA
   unio -->|"3 · query"| cdrB
+  unio --> cdrC
 
-  linkStyle 0,5,8,9 stroke:#4a90d9,stroke-width:2px
-  linkStyle 6,7 stroke:#d98a2b,stroke-width:3px
+  linkStyle 0,7,11,12,13 stroke:#4a90d9,stroke-width:2px
+  linkStyle 8,9,10 stroke:#d98a2b,stroke-width:3px
   classDef org fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef common fill:#5a3a12,stroke:#d98a2b,color:#fff
   classDef missing fill:#f4f4f4,stroke:#999,color:#555,stroke-dasharray:5 4
-  class ehrA,patA,cdrA,cdrB org
+  class ehrA,patA,cdrA,cdrB,cdrC org
   class unio,idem common
-  class ehrB,patB missing
+  class ehrB,patB,ehrC,patC missing
 ```
 
 - **The patient store (HAPI)** belongs to one organisation and is the source for its patients.
-- **Idem** links the patients of all organisations: this BSN is EHR `x` in CDR A and EHR `y` in CDR B. It holds no
-  clinical data.
+- **Idem** links the patients of all organisations: this BSN is EHR `x` in CDR A, `y` in CDR B and `z` in
+  CDR C. It holds no clinical data.
 - **Unio** holds no patients. Without Idem it doesn't know which EHR to ask for in each CDR.
 - **An organisation's own EHR** needs neither for its daily work on its own data. In our setup, HAPI does need Idem to
   create a patient.
 
-In our demo, organisation B is only a CDR. HAPI of organisation A creates patients there too, if a request has the header
-`X-OpenEhrCdr`; the demo EHR doesn't send it.
+In our demo, organisations B and C are only a CDR. HAPI of organisation A creates patients there too, if a request names
+them in the header `X-OpenEhrCdr` (`ehrbase2`, `better`); the demo EHR doesn't send it.
+
+C has a CDR from another vendor, [Better](../charts/health-stack/README.md#betters-cdr), to show that the federation
+isn't tied to EHRbase: HAPI and Unio talk to all three through the same openEHR REST API and with the same tokens.
 
 ## Architecture
 
@@ -75,7 +88,7 @@ flowchart TB
     bff["<b>nictiz-ui</b><br/>web app + its backend (BFF)"]
   end
 
-  edge["<b>ingress-nginx</b><br/>freshehr.syntaric.com<br/>/fhir /ehrbase /ehrbase2 /openfhir<br/>/terminology /unio /idem /auth"]
+  edge["<b>ingress-nginx</b><br/>freshehr.syntaric.com<br/>/fhir /ehrbase /ehrbase2 /openfhir<br/>/terminology /unio /idem /auth<br/>/better/rest/openehr/v1"]
 
   subgraph fhir["FHIR"]
     hapi["<b>HAPI FHIR</b><br/>Patients with names, FHIR Bundles<br/>+ openFHIR interceptor"]
@@ -91,6 +104,7 @@ flowchart TB
   subgraph cdr["openEHR CDRs"]
     ehr1[("<b>EHRbase</b><br/>EHRs, compositions")]
     ehr2[("<b>EHRbase 2</b><br/>second CDR")]
+    ehr3[("<b>Better</b><br/>third CDR")]
   end
 
   user --> proxy1
@@ -110,20 +124,23 @@ flowchart TB
   unio -.->|"which EHRs<br/>has this BSN?"| idem
   unio -.->|AQL| ehr1
   unio -.->|AQL| ehr2
+  hapi -.->|"only with header<br/>X-OpenEhrCdr"| ehr3
+  unio -.->|AQL| ehr3
 
   linkStyle 0,1,6,7,8,9,10 stroke:#4a90d9,stroke-width:3px
-  linkStyle 2,3,4,5,11,12,13,14,15 stroke:#a0a040,stroke-width:1.5px
+  linkStyle 2,3,4,5,11,12,13,14,15,16,17 stroke:#a0a040,stroke-width:1.5px
   classDef used fill:#1e3a5f,stroke:#4a90d9,color:#fff
   classDef other fill:#3d3d2a,stroke:#b0b04a,color:#fff
   class bff,proxy1,hapi,openfhir,idem,ehr1 used
-  class edge,hades,unio,ehr2 other
+  class edge,hades,unio,ehr2,ehr3 other
 ```
 
 Not drawn:
 
 - **Keycloak** issues every token. The backend of the demo EHR calls EHRbase and openFHIR as `nictiz-ui-svc`, HAPI calls
-  EHRbase, openFHIR and Idem as `hapi-svc`. The demo EHR calls HAPI without a token, inside the cluster.
-- **Postgres** is shared, with a database per service. Only hades has its own files.
+  the CDRs, openFHIR and Idem as `hapi-svc`. Unio passes on the token of whoever asks. The demo EHR calls HAPI without a token, inside the cluster.
+- **Postgres** is shared, with a database per service. Better also has an OpenSearch (its search index),
+  and hades has its own files.
 - The demo EHR asks hades only whether it is up.
 
 Who holds what about a patient:
@@ -133,6 +150,7 @@ Who holds what about a patient:
 | HAPI | yes | yes | yes | yes, a copy | FHIR Bundles made from compositions |
 | Idem | **no** | yes | yes | yes, one record per CDR | no |
 | EHRbase | no | no | yes, as the EHR's subject | yes | compositions |
+| EHRbase 2, Better | no | no | no, only Idem has the link | yes | compositions |
 
 ## 1. A patient is created
 
@@ -208,7 +226,8 @@ sequenceDiagram
 
 ## 3. Compositions are queried
 
-The demo EHR queries the first EHRbase directly. It doesn't use Unio, so it never shows data from EHRbase 2.
+The demo EHR queries the first EHRbase directly. It doesn't use Unio, so it never shows data from EHRbase 2 or
+Better.
 
 ```mermaid
 sequenceDiagram

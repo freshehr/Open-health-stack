@@ -43,7 +43,7 @@ spec:
             # and must differ from it.
             - name: SERVER_NODENAME
               value: {{ .Values.ehrbase2.nodeName | default (printf "ehrbase2.%s" .Values.ingress.host) | quote }}
-            # EHRbase may open up to 50 connections; the shared Postgres allows 100.
+            # EHRbase may open up to 50 connections, and the Postgres is shared.
             - name: SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE
               value: "10"
             - name: SPRING_DATASOURCE_HIKARI_MINIMUMIDLE

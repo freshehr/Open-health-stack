@@ -11,6 +11,10 @@
 # ehrbase2 (a second CDR to federate with). The Unio and Idem images are PRIVATE:
 # `docker login ghcr.io` first.
 #
+# Opt-in profile `better` (`make up BETTER=1`, on top of `federation`): the CDR of
+# Better, with an OpenSearch of its own. Needs a licence (better/license/) and
+# `docker login hub.better.care`.
+#
 # Everything runs in-cluster — there is no hosted-sandbox mode. The openFHIR engine
 # therefore REQUIRES the vendor license at openfhir/license/openfhir-license.json
 # (gitignored); request one at https://open-fhir.com#access.
@@ -25,6 +29,7 @@
 #   /unio/v1      (federation) Unio validates natively, freshehr realm
 #   /unio/ui, /unio/admin   (federation) Unio console, unio-operators realm
 #   /idem/ui, /idem/admin   (federation) IDEM Admin, idem-operators realm
+#   /better/rest/openehr/v1/ (better) validates natively, freshehr realm
 # Get a Bearer token with `make token` (client_credentials, api-client).
 #
 # Usage:
@@ -159,7 +164,7 @@ services:
       DB_PASS: ${EHRBASE_DB_PASS:-ehrbase_restricted}
       DB_USER_ADMIN: ${EHRBASE_DB_USER_ADMIN:-ehrbase}
       DB_PASS_ADMIN: ${EHRBASE_DB_PASS_ADMIN:-ehrbase}
-      # EHRbase may open up to 50 connections; the shared Postgres allows 100.
+      # EHRbase may open up to 50 connections, and the Postgres is shared.
       SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "10"
       SPRING_DATASOURCE_HIKARI_MINIMUMIDLE: "2"
       # The openEHR system_id. MUST differ from ehrbase's, and must match
@@ -177,6 +182,88 @@ services:
       timeout: 10s
       retries: 20
       start_period: 90s
+    networks:
+      - health-stack
+
+  # ── Better's CDR (third CDR, profile `better`) ────────────────────────────
+  # From another vendor than the other two. It validates tokens of the freshehr realm itself.
+  # nginx publishes only its openEHR API: /better/health shows the licence without a token.
+  better:
+    # Private registry: `docker login hub.better.care` first.
+    # Not 5.x: up to 5.0.0-A14 it can't do its first start with a licence that limits
+    # the number of EHRs. It counts them before it has made its search index.
+    # 5.x also reads other settings than the ones below.
+    image: hub.better.care/oci-private/better/platform/ehr-standalone:4.12.2
+    container_name: freshehr-better
+    profiles: [better]
+    environment:
+      # The image's conf/system.properties reads most of these.
+      # The pool: Better may open 40 connections by itself, and its Postgres is the shared one.
+      JAVA_OPTIONS: ${BETTER_JAVA_OPTIONS:--Xmx1g} -Ddb.pool.maxActive=10
+      # Without `httpremoting` (Java remoting on a port of its own) and `adminrest`.
+      PROFILES: query,rest
+      WEB_PORT: "8080"
+      WEB_PREFIX: /better
+      # No setting for the openEHR system_id: Better's first start always makes it
+      # `default`. It is in every composition id, and in unio/registry-better.json.
+      JDBC_DRIVER: org.postgresql.Driver
+      JDBC_URL: jdbc:postgresql://postgres:5432/better
+      JDBC_USERNAME: ${BETTER_DB_USER:-better}
+      JDBC_PASSWORD: ${BETTER_DB_PASS:-better}
+      OPENSEARCH_HOSTS: better-opensearch:9200
+      OPENSEARCH_CLUSTER_NAME: better
+      # Tokens only. With BASIC, Better's built-in accounts would work too.
+      AUTH_ALLOWED_TYPES: OAUTH2
+      SSO_ISSUER_URI: ${OIDC_ISSUER_URI:-http://keycloak:8080/auth/realms/freshehr}
+      # Better only knows its own role names. In the realm they start with BETTER_, and
+      # the role USER contains the four for reading, writing and querying.
+      SSO_ROLES_CLAIM_PATHS: realm_access/roles
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ROLES_CLAIM_PREFIX: BETTER_
+    volumes:
+      - ./better/license/BetterEhrServer.license:/usr/app/ehr/conf/BetterEhrServer.license:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      better-opensearch:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      # The image has neither curl nor wget, but it has bash.
+      test:
+        - CMD
+        - /usr/bin/bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          echo -e 'GET /better/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          head -1 <&3 | grep -q ' 200'
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    networks:
+      - health-stack
+
+  # Better's search index, which AQL needs. Without passwords, hence without a port.
+  better-opensearch:
+    image: opensearchproject/opensearch:2.19.6
+    container_name: freshehr-better-opensearch
+    profiles: [better]
+    environment:
+      discovery.type: single-node
+      cluster.name: better
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+      # Otherwise it makes no indexes any more once the disk of this machine is 90% full.
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    volumes:
+      - better-index-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
     networks:
       - health-stack
 
@@ -354,6 +441,8 @@ services:
   postgres:
     image: ehrbase/ehrbase-v2-postgres:16.2
     container_name: freshehr-postgres
+    # The default of 100 is less than the connection pools of all services together.
+    command: ["postgres", "-c", "max_connections=200"]
     ports:
       - "5439:5432"
     environment:
@@ -492,6 +581,7 @@ services:
 volumes:
   db-data:
   hades-data:
+  better-index-data:
 
 networks:
   health-stack:

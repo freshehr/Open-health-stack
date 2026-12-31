@@ -39,6 +39,8 @@ spec:
           # the ehrbase schema; the mounted init SQL adds the `hapi` database.
           image: {{ include "health-stack.image" (dict "image" .Values.postgres.image) | quote }}
           imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" .Values.postgres.image) }}
+          # The default of 100 is less than the connection pools of all services together.
+          args: ["postgres", "-c", "max_connections=200"]
           ports:
             - name: postgres
               containerPort: 5432
@@ -73,6 +75,12 @@ spec:
             - name: init
               mountPath: /docker-entrypoint-initdb.d/zz-idem.sql
               subPath: init-db-idem.sql
+              readOnly: true
+            {{- end }}
+            {{- if .Values.better.enabled }}
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d/zz-better.sql
+              subPath: init-db-better.sql
               readOnly: true
             {{- end }}
             {{- if .Values.ehrbase2.enabled }}

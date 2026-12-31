@@ -12,8 +12,6 @@ every constraint in it has already broken this stack once.
 
 - `git status` clean in BOTH repos (this one and `../freshehr-nictiz-ui`).
 - Gitignored prerequisite present: `docker/openfhir/license/openfhir-license.json`.
-  (The openFHIR HAPI interceptor JAR is NOT a local prerequisite anymore — the
-  hapi Dockerfile fetches it from the pinned release asset at build time.)
 
 ## 2. Record "before"
 
@@ -75,9 +73,19 @@ Run `make versions` and save the table — it is the "before" half of the report
   `docker/idem/application.yml` and the chart's `idem-application.yml.tpl`?
   Changes to the scopes (`ITI-83`, `ITI-104`) or to how it answers a lookup? HAPI's
   interceptor and Unio both depend on that. Does its changelog say "every node
-  stopped", or that the first start migrates the database? Then follow "Runbook:
-  upgrading Idem" in the chart README, and put it in the report. Changes to the
+  stopped", or that the first start migrates the database? Then follow step 12,
+  "Upgrading Idem", and put it in the report. Changes to the
   client or role of IDEM Admin (both copies of `realm-idem-operators.json`)?
+- **Better** (`BETTER=1` only): tags are in Better's own registry (`docker login
+  hub.better.care`; list them with the registry API, `/v2/<repository>/tags/list`).
+  Take a plain version, not one with a suffix (`-A14`, `-RG11`): those are
+  pre-releases or builds for one customer. **5.x is a different setup**: other paths in
+  the image, `application.yml` instead of `system.properties`, and a first admin account
+  (`CDR_ADMIN_PASSWORD`). 5.0.0-A14 also could not do its first start with our licence.
+  Which OpenSearch does the new version ask for? Better asks for Postgres 17 and uses our shared
+  16, which was tested with 4.12.2 only: let a new version make its schema on 16, and run
+  `make verify BETTER=1`. If it needs 17, it needs a Postgres of its own. There is no way back
+  once Better has changed its database.
 - **ehrbase-v2-postgres**: did the vendor's `createdb.sql` change? The `ehrbase2`
   block in `docker/ehrbase/init-db.sql` and in the chart repeats it.
 - **nginx**: config syntax deprecations affecting `docker/nginx/nginx.conf` or
@@ -86,10 +94,14 @@ Run `make versions` and save the table — it is the "before" half of the report
 ## 5. Apply the pins — every location, BOTH layers
 
 - `docker/docker-compose.yml` (ehrbase, keycloak, oauth2-proxy, postgres,
-  openfhir default, unio, idem, nginx)
+  openfhir default, unio, idem, nginx, and the two of Better)
 - `docker/hapi/Dockerfile` (`ARG HAPI_BASE` + `ARG INTERCEPTOR_VERSION`)
 - `docker/hades/Dockerfile` (`ARG HADES_VERSION` + `ARG HADES_SHA256`, in lockstep)
 - `charts/health-stack/values.yaml` (same tags as compose)
+- Only if a team image changed (`docker/hapi`, `docker/hades`, `docker/openfhir/bootstrap`):
+  its new release tag in `charts/health-stack/values.yaml` **and**
+  `charts/health-stack/values-hetzner.yaml`, whose `images:` block wins on Hetzner; for
+  hades also the default tag in `docker/docker-compose.yml`
 - **Bump `charts/health-stack/Chart.yaml` `version:`** (terraform no-ops otherwise)
 
 ## 6. Clean start (compose = the verification environment)
@@ -112,6 +124,8 @@ mappers — `make destroy` and redo step 6.
 If `ehrbase`, `postgres`, `keycloak`, `nginx`, HAPI, `unio` or `idem` was bumped, repeat steps 6-7
 with federation (needs `docker login ghcr.io`): `FEDERATION=1` on `up`, `wait`,
 `template`, `verify` and `versions`, and `make unio-registry` before `make verify`.
+If one of Better's two images or `postgres` was bumped, do the same with `BETTER=1` instead, on
+`unio-registry` too (needs the licence and `docker login hub.better.care`).
 
 ## 8. UI gate
 
@@ -137,3 +151,42 @@ git checkout -- docker/docker-compose.yml docker/hapi/Dockerfile \
   charts/health-stack/values.yaml charts/health-stack/Chart.yaml
 make destroy && make build && make up
 ```
+
+## 12. Deploy to Hetzner (only when asked)
+
+1. **Publish the team images** if one changed. `terraform apply` with a tag that GHCR
+   doesn't have leaves the pod in `ImagePullBackOff`.
+
+   ```bash
+   git tag v<version> && git push origin v<version>   # CI (build-images.yml) pushes all three as <version>
+   # or by hand, with a token that has write:packages:
+   make images-push IMAGE_TAG=<version>
+   ```
+
+   GHCR creates a new package as private: make it public once, in its settings.
+2. **Realm changes** reach a running Keycloak only by hand: "Changing a realm" in the
+   chart README.
+3. **Upgrading Idem?** Two versions must never run side by side, and an older one must
+   not run on a migrated database. Stop it and make a backup before step 4. HAPI can't
+   create patients until the new one runs.
+
+   ```bash
+   kubectl scale deploy/idem -n health-stack --replicas=0
+   kubectl wait --for=delete pod -l app.kubernetes.io/name=idem -n health-stack --timeout=2m
+   kubectl exec -n health-stack postgres-0 -- pg_dump -U postgres -Fc idem > idem.dump
+   ```
+
+   Helm starts it again. The first start migrates the database;
+   `idem.startupFailureThreshold` allows 10 minutes. To go back: stop Idem, restore the
+   dump, and only then deploy the older version.
+
+   ```bash
+   kubectl exec -i -n health-stack postgres-0 -- pg_restore -U postgres -d idem --clean --if-exists < idem.dump
+   ```
+4. **Apply**, and check that every pod has the new image. "No changes" means that the
+   version in `Chart.yaml` wasn't bumped.
+
+   ```bash
+   terraform -chdir=terraform/envs/hetzner apply
+   kubectl get pods -n health-stack -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[*].image
+   ```

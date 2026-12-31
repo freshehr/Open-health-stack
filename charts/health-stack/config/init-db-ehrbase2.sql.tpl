@@ -2,7 +2,8 @@
 -- image's own createdb.sql does for `ehrbase`, with the two roles that it created.
 -- Mirrors the ehrbase2 block in docker/ehrbase/init-db.sql.
 -- ⚠ Init scripts only run on FIRST boot of an empty PVC. To enable ehrbase2 on an
--- existing cluster, run this file by hand: see "Federation" in the chart README.
+-- existing cluster, run this file by hand: see "Turning it on in a running cluster"
+-- in the chart README.
 \set db_user `echo "$EHRBASE_USER"`
 \set db_user_admin `echo "$EHRBASE_USER_ADMIN"`
 CREATE DATABASE ehrbase2 ENCODING 'UTF-8' LOCALE 'C' TEMPLATE template0;

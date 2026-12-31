@@ -1,3 +1,0 @@
-- create a dockerized environment similar to the Converge & Collaborate Dublin hackathon setup - meaning ehrbase, openfhir, keycloak, hapi (not firely), nginx, ....
-- needs to leverage kubernetes
-- needs to have infra-as-code for setup on Hetzner and similar

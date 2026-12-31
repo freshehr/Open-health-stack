@@ -52,6 +52,11 @@ stringData:
      | replace "__KC_HAPI_SVC_SECRET__" $v.keycloak.HAPI_SVC_SECRET
      | indent 4 }}
 {{- end }}
+{{- if .Values.better.enabled }}
+{{ .Files.Get "config/cdrs-better.yml.tpl"
+     | replace "__KC_HAPI_SVC_SECRET__" $v.keycloak.HAPI_SVC_SECRET
+     | indent 4 }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Secret
@@ -77,6 +82,12 @@ stringData:
   init-db-idem.sql: |-
 {{ .Files.Get "config/init-db-idem.sql.tpl"
      | replace "__IDEM_DB_PASS__" (required "secrets.values.idem.IDEM_POSTGRES_PASSWORD is required" $v.idem.IDEM_POSTGRES_PASSWORD)
+     | indent 4 }}
+  {{- end }}
+  {{- if .Values.better.enabled }}
+  init-db-better.sql: |-
+{{ .Files.Get "config/init-db-better.sql.tpl"
+     | replace "__BETTER_DB_PASS__" (required "secrets.values.better.DB_PASS is required" $v.better.DB_PASS)
      | indent 4 }}
   {{- end }}
   {{- if .Values.ehrbase2.enabled }}

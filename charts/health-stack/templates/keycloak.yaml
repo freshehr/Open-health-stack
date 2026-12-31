@@ -31,7 +31,7 @@ docker/docker-compose.yml keycloak service):
     realm JSON on a live install needs the realm deleted (kcadm delete
     realms/freshehr + pod restart — sessions drop, client secrets are stable
     since they're the same generated values) or the equivalent scope/mapper
-    additions applied via kcadm/admin REST. See the chart README runbook.
+    additions applied via kcadm/admin REST. See "Changing a realm" in the chart README.
 */ -}}
 {{- $v := .Values.secrets.values -}}
 {{- $realm := .Files.Get "config/realm-freshehr.json.tpl"

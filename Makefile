@@ -22,7 +22,15 @@ PROFILE ?=
 # verify and versions alike. The Unio and Idem images are private: `docker login
 # ghcr.io` first.
 FEDERATION ?=
+# BETTER=1 adds Better's CDR as a third one, and turns on FEDERATION=1. Pass it to the
+# same targets. It needs a licence in docker/better/license/, and `docker login
+# hub.better.care` first.
+BETTER ?=
+ifeq ($(BETTER),1)
+override FEDERATION := 1
+endif
 export FEDERATION
+export BETTER
 # Where HAPI keeps the EHR a patient has in each CDR: in Idem when it runs.
 export INTERCEPTOR_PIX_MODE := $(if $(filter 1,$(FEDERATION)),pixm,local)
 # nginx's https port for Unio, or nothing.
@@ -30,11 +38,12 @@ export NGINX_INTERNAL_CONF := $(if $(filter 1,$(FEDERATION)),internal.conf,inter
 # What nginx shows at /. The front page links to Unio and Idem, so only with FEDERATION=1.
 export NGINX_FRONT_PAGE := $(if $(filter 1,$(FEDERATION)),../$(CHART)/config/landing.html,./nginx/routes.html)
 FEDERATION_PROFILE := --profile federation
+BETTER_PROFILE := --profile better
 # An explicit -f disables compose's automatic override merging, so include the
 # dev override ourselves when it exists (rename it to .disabled to run
 # prod-like — same contract as running `docker compose` from docker/ directly).
 OVERRIDE := $(wildcard $(DOCKER_DIR)/docker-compose.override.yml)
-COMPOSE := docker compose -f $(DOCKER_DIR)/docker-compose.yml $(if $(OVERRIDE),-f $(OVERRIDE)) $(if $(filter 1,$(FEDERATION)),$(FEDERATION_PROFILE)) $(PROFILE)
+COMPOSE := docker compose -f $(DOCKER_DIR)/docker-compose.yml $(if $(OVERRIDE),-f $(OVERRIDE)) $(if $(filter 1,$(FEDERATION)),$(FEDERATION_PROFILE)) $(if $(filter 1,$(BETTER)),$(BETTER_PROFILE)) $(PROFILE)
 
 .DEFAULT_GOAL := help
 
@@ -80,17 +89,23 @@ build: ## Build the custom images: hapi (fetches the interceptor JAR) + hades (f
 	$(COMPOSE) build hapi hades
 
 .PHONY: up
-up: env certs ## Bring up the whole compose stack (8 services; FEDERATION=1 adds Unio, Idem + a second EHRbase)
+up: env certs $(if $(filter 1,$(BETTER)),better-license) ## Bring up the whole compose stack (8 services; FEDERATION=1 adds Unio, Idem + a second EHRbase, BETTER=1 also Better's CDR)
 	$(COMPOSE) up -d
+
+# Docker would make a directory of a missing file, and Better's error doesn't say so.
+.PHONY: better-license
+better-license:
+	@test -f $(DOCKER_DIR)/better/license/BetterEhrServer.license || { \
+		echo "ERROR: BETTER=1 needs Better's licence at $(DOCKER_DIR)/better/license/BetterEhrServer.license"; exit 1; }
 
 .PHONY: down
 down: ## Stop the compose stack (keeps volumes)
-	@# Always with the federation profile, or its containers would be left running.
-	$(COMPOSE) $(FEDERATION_PROFILE) down
+	@# Always with both profiles, or their containers would be left running.
+	$(COMPOSE) $(FEDERATION_PROFILE) $(BETTER_PROFILE) down
 
 .PHONY: destroy
 destroy: ## Stop the compose stack AND delete volumes (data loss)
-	$(COMPOSE) $(FEDERATION_PROFILE) down -v
+	$(COMPOSE) $(FEDERATION_PROFILE) $(BETTER_PROFILE) down -v
 
 .PHONY: ps
 ps: ## Show compose service status
@@ -138,7 +153,7 @@ token: ## Print a Bearer access token from Keycloak (client_credentials, api-cli
 	| sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'
 
 .PHONY: template
-template: ## Upload every operational template (OPT) in the bootstrap dir into EHRbase (required once per fresh CDR)
+template: ## Upload every operational template (OPT) in the bootstrap dir into every CDR (required once per fresh CDR)
 	@# openFHIR bootstraps the OPTs into its own store, but EHRbase needs them too —
 	@# without them a composition store fails with 422 "Could not retrieve template
 	@# for template Id: <id>". Idempotent: re-uploading an existing template
@@ -153,7 +168,7 @@ template: ## Upload every operational template (OPT) in the bootstrap dir into E
 	@# EHRbase runs as an OAuth2 resource server (SECURITY_AUTHTYPE=OAUTH).
 	@TOKEN=$$($(MAKE) --no-print-directory token); \
 	[ -n "$$TOKEN" ] || { echo "ERROR: could not fetch a token from Keycloak (is the stack up?)"; exit 1; }; \
-	for cdr in ehrbase $(if $(filter 1,$(FEDERATION)),ehrbase2); do \
+	for cdr in ehrbase $(if $(filter 1,$(FEDERATION)),ehrbase2) $(if $(filter 1,$(BETTER)),better); do \
 		found=0; \
 		for opt in "$(DOCKER_DIR)"/openfhir/bootstrap/*.opt; do \
 			[ -e "$$opt" ] || continue; \
@@ -173,7 +188,7 @@ template: ## Upload every operational template (OPT) in the bootstrap dir into E
 	done
 
 .PHONY: unio-registry
-unio-registry: ## Load the CDR registry (docker/unio/registry.json) into Unio (required once per fresh stack with FEDERATION=1)
+unio-registry: ## Load the CDR registry (docker/unio/registry.json, with BETTER=1 also registry-better.json) into Unio (required once per fresh stack with FEDERATION=1)
 	@# Idempotent: the import updates or creates rows and never deletes any, so
 	@# sources added by hand in the console survive.
 	@#
@@ -185,11 +200,13 @@ unio-registry: ## Load the CDR registry (docker/unio/registry.json) into Unio (r
 		-d client_secret=$${UNIO_REGISTRY_CLIENT_SECRET:-dev-unio-registry-client-secret} \
 		| sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p'); \
 	[ -n "$$TOKEN" ] || { echo "ERROR: could not fetch a unio-operators token from Keycloak (is the stack up?)"; exit 1; }; \
-	code=$$(curl -sSk -X POST https://localhost/unio/admin/registry/import -H "Authorization: Bearer $$TOKEN" \
-		-H 'Content-Type: application/json' --data-binary @$(DOCKER_DIR)/unio/registry.json \
-		-o /dev/null -w '%{http_code}'); \
-	echo "  registry import -> HTTP $$code"; \
-	case "$$code" in 2*) ;; *) echo "ERROR: registry import failed (HTTP $$code) — is Unio running (make up FEDERATION=1)?"; exit 1;; esac; \
+	for file in registry $(if $(filter 1,$(BETTER)),registry-better); do \
+		code=$$(curl -sSk -X POST https://localhost/unio/admin/registry/import -H "Authorization: Bearer $$TOKEN" \
+			-H 'Content-Type: application/json' --data-binary @$(DOCKER_DIR)/unio/$$file.json \
+			-o /dev/null -w '%{http_code}'); \
+		echo "  import of $$file.json -> HTTP $$code"; \
+		case "$$code" in 2*) ;; *) echo "ERROR: registry import failed (HTTP $$code) — is Unio running (make up FEDERATION=1)?"; exit 1;; esac; \
+	done; \
 	community=$$(tr -d '\n' < $(DOCKER_DIR)/unio/registry.json | sed 's/.*"communities": *\[ *\({[^]]*[^ ]\) *}  *\].*/\1/'); \
 	id=$$(printf '%s' "$$community" | sed 's/.*"communityId": *"\([^"]*\)".*/\1/'); \
 	code=$$(printf '%s,"oauthClientSecret":"%s"}' "$$community" "$${KC_UNIO_CLIENT_SECRET:-dev-unio-client-secret}" \
@@ -261,7 +278,7 @@ smoke: ## Auth matrix against the running stack: data routes must 401 bare / 200
 	@TOKEN=$$($(MAKE) --no-print-directory token); \
 	[ -n "$$TOKEN" ] || { echo "FAIL: no token from Keycloak (is the stack up?)"; exit 1; }; \
 	fail=0; \
-	for r in fhir/metadata ehrbase/rest/status openfhir/fc/context terminology/fhir/metadata $(if $(filter 1,$(FEDERATION)),ehrbase2/rest/status); do \
+	for r in fhir/metadata ehrbase/rest/status openfhir/fc/context terminology/fhir/metadata $(if $(filter 1,$(FEDERATION)),ehrbase2/rest/status) $(if $(filter 1,$(BETTER)),better/rest/openehr/v1/definition/template/adl1.4); do \
 		no=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r"); \
 		ok=$$(curl -sk -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $$TOKEN" "https://localhost/$$r"); \
 		[ "$$no" = 401 ] && [ "$$ok" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
@@ -293,7 +310,7 @@ smoke: ## Auth matrix against the running stack: data routes must 401 bare / 200
 		done; \
 		curl -sk https://localhost/ | grep -q 'href="/unio/ui/"' && verdict=OK || { verdict=FAIL; fail=1; }; \
 		printf '  %-30s the front page  %s\n' "/" "$$verdict"; \
-		for r in idem/fhir/metadata idem/actuator/health unio/actuator/health admin/registry ui/ v1/query/aql; do \
+		for r in idem/fhir/metadata idem/actuator/health unio/actuator/health admin/registry ui/ v1/query/aql better/health better/adminconsole/status better/rest/v1/template; do \
 			no=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r"); \
 			[ "$$no" = 404 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
 			printf '  %-30s bare:%s (want 404, not published)  %s\n' "/$$r" "$$no" "$$verdict"; \
@@ -306,7 +323,7 @@ hades-snomed: ## Import a local SNOMED CT RF2 zip into hades (SNOMED_ZIP=/path/t
 	@# Runs the import in a one-off container against the shared hades-data
 	@# volume, entrypoint bypassed (a plain `hades import`, no serve). ~4g heap:
 	@# a SNOMED import needs far more than the serving default (-Xmx1g).
-	@# MLDS/TRUD auto-download variants are documented in the README.
+	@# MLDS/TRUD auto-download variants are documented in the chart README.
 	@test -n "$(SNOMED_ZIP)" || { echo "ERROR: set SNOMED_ZIP=/path/to/SnomedCT_RF2_release.zip"; exit 1; }
 	$(COMPOSE) run --rm --no-deps --entrypoint "" \
 		-v "$(abspath $(SNOMED_ZIP)):/import/snomed.zip:ro" \
@@ -350,7 +367,7 @@ helm-install: ## Install the chart (ENV=hetzner|dev; needs real Secrets pre-crea
 	helm upgrade --install health-stack $(CHART) -n $(NS) --create-namespace \
 		-f $(CHART)/values-$(ENV).yaml $(if $(DOMAIN),--set ingress.host=$(DOMAIN),)
 	@echo "Standalone install: create Secrets from $(CHART)/secrets.example.yaml + the openfhir-license Secret."
-	@echo "(Via Terraform on Hetzner they are generated for you — see README > Credentials.)"
+	@echo "(Via Terraform on Hetzner they are generated for you — see docs/hetzner.md > Credentials.)"
 
 .PHONY: helm-uninstall
 helm-uninstall: ## Uninstall the chart release
