@@ -8,7 +8,8 @@ metadata:
   annotations:
     # This Ingress carries ONLY /fhir. Every nginx.ingress annotation below is
     # Ingress-scoped, not path-scoped, so each route whose annotation set differs
-    # needs its own object — which is why this chart renders five, and two for federation:
+    # needs its own object — which is why this chart renders five, two for federation
+    # and one for the front page:
     #
     #   health-stack              /fhir           HAPI          — edge OAuth (auth-url), no rewrite
     #   health-stack-ehrbase      /ehrbase        EHRbase       — NO edge auth, no rewrite
@@ -18,6 +19,7 @@ metadata:
     #   health-stack-auth         /auth, /oauth2  keycloak/o2p  — public, no rewrite
     #   health-stack-unio         /unio/…         Unio          — NO edge auth (native), + rewrite
     #   health-stack-idem         /idem/…         IDEM Admin    — NO edge auth (native), + rewrite, no log
+    #   health-stack-landing      / (only)        front page    — public, no rewrite
     #
     # No rewrite-target here on purpose: HAPI genuinely serves under /fhir, so the
     # path passes through untouched (same as the compose nginx). Only openFHIR needs
@@ -389,6 +391,52 @@ spec:
             backend:
               service:
                 name: idem
+                port:
+                  name: http
+{{- end }}
+---
+{{- if and .Values.ingress.enabled .Values.landing.enabled }}
+{{/*
+The front page (landing.enabled), public. The path is `/$`, not `/`: use-regex on the other
+Ingresses makes every path of this host a regex that matches from the start, so `/` would
+also catch everything that is deliberately not published, such as /idem/fhir.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: health-stack-landing
+  labels:
+    {{- include "health-stack.componentLabels" (dict "ctx" . "name" "landing") | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    {{- with .Values.ingress.annotations }}
+    {{- range $k, $v := . }}
+    {{- if ne $k "nginx.ingress.kubernetes.io/use-regex" }}
+    {{ $k }}: {{ $v | quote }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- if .Values.ingress.tls.enabled }}
+    cert-manager.io/cluster-issuer: {{ .Values.ingress.tls.clusterIssuer }}
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /$
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: landing
                 port:
                   name: http
 {{- end }}

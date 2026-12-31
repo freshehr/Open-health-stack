@@ -44,7 +44,7 @@ Compose and chart MUST declare the same tag for shared components;
 | openfhir         | `docker/docker-compose.yml:394`    | `charts/health-stack/values.yaml:431`| must stay `openfhir-enterprise` |
 | unio             | `docker/docker-compose.yml:217`    | `charts/health-stack/values.yaml:291`| private image; only runs with `FEDERATION=1` / `unio.enabled` |
 | idem             | `docker/docker-compose.yml:190`    | `charts/health-stack/values.yaml:397`| never run two versions at once, see below; private image; only runs with `FEDERATION=1` / `idem.enabled` |
-| nginx            | `docker/docker-compose.yml:460`    | `charts/health-stack/values.yaml:403`| the chart only uses it for Idem's https port; its edge is ingress-nginx |
+| nginx            | `docker/docker-compose.yml:460`    | `charts/health-stack/values.yaml:403`| the chart uses it for Idem's https port and the front page; its edge is ingress-nginx |
 | hapi (upstream)  | `docker/hapi/Dockerfile:25` (`ARG HAPI_BASE`) | —                         | the real HAPI pin; compose builds locally |
 | hapi (interceptor) | `docker/hapi/Dockerfile:22` (`ARG INTERCEPTOR_VERSION`) | — | openFHIR interceptor; fetched at build from the GitHub release asset (`releases ≥ 2.0.0` ship the jar; older tags have none → build fails). No sha256 asset published upstream. |
 | hapi (pushed)    | —                                  | `charts/health-stack/values.yaml:96` + `values-hetzner.yaml:50` (prod override — the tag terraform actually deploys) | team image on `ghcr.io/freshehr` (CI `build-images.yml`); chart pins an explicit tag matching `Chart.yaml version` — produced by CI's `type=semver` on the `v<version>` git tag (or `make images-push IMAGE_TAG=<version>`). **`values-hetzner.yaml` overrides win for prod — bump the tag THERE too.** Publish the tag before `terraform apply`. |
@@ -93,6 +93,10 @@ Compose and chart MUST declare the same tag for shared components;
 - **`public-path` of Unio (`/unio`) and Idem (`/idem`) must match** the route (nginx.conf,
   ingress.yaml), which takes the path off, and the redirect addresses in their realm. Only
   `/ui`, `/admin` and Unio's `/v1` are published; Idem's `/fhir` and both `/actuator` stay inside.
+- **The front page's Ingress path must stay `/$`**, never `/`: every path on that host is a regex,
+  and `/` would publish a page where `/idem/fhir` and both `/actuator` must give a 404. The page itself
+  (`charts/health-stack/config/landing.html`, also mounted by compose with `FEDERATION=1`) is
+  written by `docs/architecture/build.py`: edit that.
 - **EHRbase's openEHR `system_id` never follows the domain**: it is in every composition id and in
   Unio's registry. On Hetzner `ehrbase_node_name` in `terraform.tfvars` keeps the old one.
   Runbook "Changing the domain" in `charts/health-stack/README.md`.

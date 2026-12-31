@@ -136,6 +136,16 @@ unio:
     fault-simulation: true
     viewer-access: true
 
+# The front page at /, with links to everything above.
+landing:
+  enabled: true
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+
 # Secrets are created out-of-band in prod (secret manager / sealed-secrets /
 # External Secrets). Keep create=false. (Terraform's k8s-apps module flips
 # create=true and supplies every value from random_password resources.)

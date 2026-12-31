@@ -27,6 +27,8 @@ export FEDERATION
 export INTERCEPTOR_PIX_MODE := $(if $(filter 1,$(FEDERATION)),pixm,local)
 # nginx's https port for Unio, or nothing.
 export NGINX_INTERNAL_CONF := $(if $(filter 1,$(FEDERATION)),internal.conf,internal-off.conf)
+# What nginx shows at /. The front page links to Unio and Idem, so only with FEDERATION=1.
+export NGINX_FRONT_PAGE := $(if $(filter 1,$(FEDERATION)),../$(CHART)/config/landing.html,./nginx/routes.html)
 FEDERATION_PROFILE := --profile federation
 # An explicit -f disables compose's automatic override merging, so include the
 # dev override ourselves when it exists (rename it to .disabled to run
@@ -289,6 +291,8 @@ smoke: ## Auth matrix against the running stack: data routes must 401 bare / 200
 			[ "$$ui" = 200 ] && verdict=OK || { verdict=FAIL; fail=1; }; \
 			printf '  %-30s bare:%s (want 200, login page is client-side)  %s\n' "/$$r" "$$ui" "$$verdict"; \
 		done; \
+		curl -sk https://localhost/ | grep -q 'href="/unio/ui/"' && verdict=OK || { verdict=FAIL; fail=1; }; \
+		printf '  %-30s the front page  %s\n' "/" "$$verdict"; \
 		for r in idem/fhir/metadata idem/actuator/health unio/actuator/health admin/registry ui/ v1/query/aql; do \
 			no=$$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost/$$r"); \
 			[ "$$no" = 404 ] && verdict=OK || { verdict=FAIL; fail=1; }; \

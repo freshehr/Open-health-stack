@@ -467,6 +467,8 @@ services:
       # The https port for Unio; the Makefile sets internal.conf with FEDERATION=1.
       - ./nginx/${NGINX_INTERNAL_CONF:-internal-off.conf}:/etc/nginx/internal.conf:ro
       - ./nginx/certs:/etc/nginx/certs:ro
+      # What / shows; the Makefile sets the chart's landing.html with FEDERATION=1.
+      - ${NGINX_FRONT_PAGE:-./nginx/routes.html}:/usr/share/nginx/html/index.html:ro
     # Don't list unio/idem/ehrbase2 here: they sit behind a profile, and depending on
     # them would stop the default stack from starting.
     depends_on:

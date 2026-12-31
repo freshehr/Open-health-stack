@@ -1,0 +1,75 @@
+{{- if .Values.landing.enabled }}
+{{- /*
+The front page of the host: what each part of the stack does, with links to them. One
+static file, written by docs/architecture/build.py. ingress.yaml publishes only `/`.
+*/ -}}
+{{- $labels := include "health-stack.componentLabels" (dict "ctx" . "name" "landing") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: landing-page
+  labels:
+    {{- $labels | nindent 4 }}
+data:
+  index.html: |-
+{{ .Files.Get "config/landing.html" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: landing
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "health-stack.selectorLabels" (dict "name" "landing") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      {{- include "health-stack.scheduling" . | nindent 6 }}
+      containers:
+        - name: nginx
+          # The same nginx as Idem's https port, so that there is one tag to keep up to date.
+          image: {{ include "health-stack.image" (dict "image" .Values.idem.httpsImage) | quote }}
+          imagePullPolicy: {{ include "health-stack.pullPolicy" (dict "image" .Values.idem.httpsImage) }}
+          ports:
+            - name: http
+              containerPort: 80
+          volumeMounts:
+            # Where the image's own configuration looks for index.html.
+            - name: page
+              mountPath: /usr/share/nginx/html
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          {{- with .Values.landing.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: page
+          configMap:
+            name: landing-page
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: landing
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "health-stack.selectorLabels" (dict "name" "landing") | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+{{- end }}

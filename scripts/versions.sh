@@ -81,7 +81,7 @@ row hades         "freshehr/hades"               "ghcr.io/freshehr/hades"
 # These two only run with FEDERATION=1, so RUNNING is usually empty.
 row unio          "syntaric/unio"                "ghcr.io/syntaric/unio"
 row idem          "syntaric/idem"                "ghcr.io/syntaric/idem"
-# In the chart, nginx only provides Idem's https port; ingress-nginx is the edge.
+# In the chart, nginx provides Idem's https port and the front page; ingress-nginx is the edge.
 row nginx         "nginx"                        "nginx"
 
 # Components that exist in only one layer — informational, no match check:

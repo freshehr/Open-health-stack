@@ -35,7 +35,7 @@ helm upgrade --install health-stack charts/health-stack \
 
 Prod uses ingress-nginx + cert-manager + Let's Encrypt.
 
-### Routing and auth — five Ingress objects, and two for federation
+### Routing and auth — five Ingress objects, two for federation and one for the front page
 
 `auth-url` and `rewrite-target` are **Ingress-level** annotations, not per-path, so
 each route with a different annotation set needs its own object:
@@ -50,8 +50,9 @@ each route with a different annotation set needs its own object:
 | `health-stack-auth` | `/auth`, `/oauth2` | Keycloak / oauth2-proxy | public | — |
 | `health-stack-unio` | `/unio/v1`, `/unio/ui`, `/unio/admin` | Unio (`unio.enabled`) | ❌ (validates natively) | strips prefix |
 | `health-stack-idem` | `/idem/ui`, `/idem/admin` | IDEM Admin (`idem.console.enabled`) | ❌ (validates natively) | strips prefix |
+| `health-stack-landing` | `/` only | front page (`landing.enabled`) | public | — |
 
-The last two let nothing else through: Idem's `/fhir` and both `/actuator` give a 404. `health-stack-idem` writes no access
+The ones for Unio and Idem let nothing else through: Idem's `/fhir` and both `/actuator` give a 404. `health-stack-idem` writes no access
 log, because a request sent with *Try it out* can have a BSN in its query.
 
 hades serves its FHIR API under `/fhir/...` on its own port, and `/fhir` at the
@@ -168,6 +169,7 @@ only there, and the community `openfhir` image is Mongo-only.
 | `idem.startupFailureThreshold` | `60` | 10s × this for Idem to start, which includes migrating its database after an upgrade |
 | `ehrbase2.nodeName` | `""` | openEHR `system_id` of the second EHRbase; empty = `ehrbase2.<ingress.host>`. Set it before [changing the domain](#runbook-changing-the-domain) |
 | `unio.diagnostics.*` | `false` | Unio's demo tools: `payload-capture`, `query-tools`, `fault-simulation`, `viewer-access` (**all on** in `values-hetzner.yaml` and `values-dev.yaml`), and the playground's `example-queries`. See [Demo tools](#demo-tools) |
+| `landing.enabled` | `false` | (**on** in `values-hetzner.yaml`) The front page at `/`: what each part does, with links to them, and an inventory of the public addresses (no passwords: the page is public). Needs federation and `idem.console.enabled`. Written by `docs/architecture/build.py`; the address of the demo EHR is in there too |
 | `imagePullSecrets` | `[]` | (`ghcr-pull` in `values-hetzner.yaml`) Applied to every pod; needed for the private images of Unio and Idem |
 | `postgres.storage` | `5Gi` | PVC size for the shared Postgres |
 | `secrets.create` | `false` | Render placeholder Secrets (dev only) |

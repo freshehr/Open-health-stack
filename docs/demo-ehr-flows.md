@@ -1,0 +1,256 @@
+# The stack and the Nictiz demo EHR
+
+How the demo EHR (`nictiz-demo.freshehr.com`, repo `freshehr-nictiz-ui`) uses this stack on Hetzner. For servers, pods
+and ingress details, see [hetzner-architecture.md](hetzner-architecture.md).
+
+## The functional picture
+
+Every organisation has its own EHR, patient store and CDR. Unio and Idem are shared: there is one of each for the whole
+group of organisations (a "community").
+
+```mermaid
+flowchart TB
+  asker(["Someone who needs the whole picture<br/>of a patient"])
+
+  subgraph shared["SHARED by all organisations"]
+    direction LR
+    unio["<b>Unio</b><br/>the gateway<br/><i>asks every CDR, merges the answers</i>"]
+    idem["<b>Idem</b><br/>the patient index<br/><i>which EHR in which CDR is this person?</i>"]
+    unio -->|"2 · which EHRs has<br/>this person?"| idem
+  end
+
+  subgraph orgA["ORGANISATION A"]
+    ehrA["<b>EHR application</b><br/>Nictiz demo EHR"]
+    patA["<b>Patient store</b><br/>HAPI<br/><i>name, birth date, BSN</i>"]
+    cdrA[("<b>CDR</b><br/>EHRbase<br/><i>clinical data</i>")]
+    ehrA --> patA
+    ehrA --> cdrA
+  end
+
+  subgraph orgB["ORGANISATION B"]
+    ehrB["<b>EHR application</b><br/>not in our demo"]
+    patB["<b>Patient store</b><br/>not in our demo"]
+    cdrB[("<b>CDR</b><br/>EHRbase 2<br/><i>clinical data</i>")]
+    ehrB --> patB
+    ehrB --> cdrB
+  end
+
+  asker -->|"1 · all data for<br/>this BSN"| unio
+  patA ==>|"registers its patients"| idem
+  patB ==>|"registers its patients"| idem
+  unio -->|"3 · query"| cdrA
+  unio -->|"3 · query"| cdrB
+
+  linkStyle 0,5,8,9 stroke:#4a90d9,stroke-width:2px
+  linkStyle 6,7 stroke:#d98a2b,stroke-width:3px
+  classDef org fill:#1e3a5f,stroke:#4a90d9,color:#fff
+  classDef common fill:#5a3a12,stroke:#d98a2b,color:#fff
+  classDef missing fill:#f4f4f4,stroke:#999,color:#555,stroke-dasharray:5 4
+  class ehrA,patA,cdrA,cdrB org
+  class unio,idem common
+  class ehrB,patB missing
+```
+
+- **The patient store (HAPI)** belongs to one organisation and is the source for its patients.
+- **Idem** links the patients of all organisations: this BSN is EHR `x` in CDR A and EHR `y` in CDR B. It holds no
+  clinical data.
+- **Unio** holds no patients. Without Idem it doesn't know which EHR to ask for in each CDR.
+- **An organisation's own EHR** needs neither for its daily work on its own data. In our setup, HAPI does need Idem to
+  create a patient.
+
+In our demo, organisation B is only a CDR. HAPI of organisation A creates patients there too, if a request has the header
+`X-OpenEhrCdr`; the demo EHR doesn't send it.
+
+## Architecture
+
+Blue is what the demo EHR uses. Olive is the rest of the stack.
+
+```mermaid
+flowchart TB
+  user(["Clinician's browser"])
+  apps(["API clients and admins"])
+
+  subgraph demo["nictiz-demo.freshehr.com"]
+    proxy1["oauth2-proxy<br/>browser login"]
+    bff["<b>nictiz-ui</b><br/>web app + its backend (BFF)"]
+  end
+
+  edge["<b>ingress-nginx</b><br/>freshehr.syntaric.com<br/>/fhir /ehrbase /ehrbase2 /openfhir<br/>/terminology /unio /idem /auth"]
+
+  subgraph fhir["FHIR"]
+    hapi["<b>HAPI FHIR</b><br/>Patients with names, FHIR Bundles<br/>+ openFHIR interceptor"]
+    openfhir["<b>openFHIR</b><br/>maps openEHR ⇄ FHIR"]
+    hades["<b>hades</b><br/>terminology"]
+  end
+
+  subgraph fed["Federation"]
+    idem["<b>Idem</b><br/>PIX manager: identifiers → EHR ids"]
+    unio["<b>Unio</b><br/>one AQL query over all CDRs"]
+  end
+
+  subgraph cdr["openEHR CDRs"]
+    ehr1[("<b>EHRbase</b><br/>EHRs, compositions")]
+    ehr2[("<b>EHRbase 2</b><br/>second CDR")]
+  end
+
+  user --> proxy1
+  proxy1 --> bff
+  apps -.-> edge
+  edge -.-> fhir
+  edge -.-> fed
+  edge -.-> cdr
+
+  bff -->|"Patient, Bundle"| hapi
+  bff -->|"$tofhir"| openfhir
+  bff -->|"EHR_STATUS, compositions, AQL"| ehr1
+  hapi -->|"look up and report<br/>EHR ids"| idem
+  hapi -->|"create EHR"| ehr1
+  hapi -.->|"IPS documents<br/>posted to /fhir"| openfhir
+  hapi -.->|"only with header<br/>X-OpenEhrCdr"| ehr2
+  unio -.->|"which EHRs<br/>has this BSN?"| idem
+  unio -.->|AQL| ehr1
+  unio -.->|AQL| ehr2
+
+  linkStyle 0,1,6,7,8,9,10 stroke:#4a90d9,stroke-width:3px
+  linkStyle 2,3,4,5,11,12,13,14,15 stroke:#a0a040,stroke-width:1.5px
+  classDef used fill:#1e3a5f,stroke:#4a90d9,color:#fff
+  classDef other fill:#3d3d2a,stroke:#b0b04a,color:#fff
+  class bff,proxy1,hapi,openfhir,idem,ehr1 used
+  class edge,hades,unio,ehr2 other
+```
+
+Not drawn:
+
+- **Keycloak** issues every token. The backend of the demo EHR calls EHRbase and openFHIR as `nictiz-ui-svc`, HAPI calls
+  EHRbase, openFHIR and Idem as `hapi-svc`. The demo EHR calls HAPI without a token, inside the cluster.
+- **Postgres** is shared, with a database per service. Only hades has its own files.
+- The demo EHR asks hades only whether it is up.
+
+Who holds what about a patient:
+
+| | Name, birth date, gender | BSN | HAPI Patient id | EHR id | Clinical data |
+|---|---|---|---|---|---|
+| HAPI | yes | yes | yes | yes, a copy | FHIR Bundles made from compositions |
+| Idem | **no** | yes | yes | yes, one record per CDR | no |
+| EHRbase | no | no | yes, as the EHR's subject | yes | compositions |
+
+## 1. A patient is created
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Browser
+  participant B as nictiz-ui backend
+  participant H as HAPI + interceptor
+  participant I as Idem
+  participant E as EHRbase
+
+  U->>B: POST /api/patients (name, birth date, gender, BSN)
+  B->>H: POST /fhir/Patient (everything)
+  Note over H: Patient saved, not yet committed
+  H->>I: ITI-83: EHR id for this Patient id? And for this BSN?
+  I-->>H: not found
+  H->>E: POST /ehr (empty, no subject)
+  E-->>H: EHR id
+  H->>H: add the EHR id to the Patient
+  rect rgba(220, 80, 80, 0.2)
+    H->>I: ITI-104: PUT Patient with identifiers only<br/>(EHR id, HAPI Patient id, BSN)
+    Note over H,I: Name, birth date and gender are left out here
+  end
+  I-->>H: stored
+  Note over H: commit
+  H-->>B: 201, Patient with its EHR id
+  B->>E: GET, then PUT ehr_status<br/>(subject = HAPI Patient id, namespace "fhir")
+  E-->>B: ok
+  B-->>U: 201 (Patient id, EHR id)
+```
+
+- If Idem or EHRbase fails before the commit, HAPI rolls the patient back.
+- If Idem already knows an EHR for the BSN, HAPI links that one and creates none.
+- Without a BSN, Idem gets only the EHR id and the HAPI Patient id, so Unio can't find the patient by BSN.
+
+## 2. A composition is created
+
+Idem, Unio and HAPI's interceptor have no part in this.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Browser
+  participant B as nictiz-ui backend
+  participant E as EHRbase
+  participant O as openFHIR
+  participant H as HAPI
+
+  Note over U,B: The form is open: EHR id and web template came from EHRbase
+  U->>B: save (FLAT composition)
+  B->>E: POST /ehr/{id}/composition (PUT for an edit)
+  Note over E: validates against the template
+  E-->>B: 201, composition uid
+  B-->>U: saved
+  U->>B: read it back (FLAT, then canonical)
+  B->>E: GET composition
+  E-->>B: composition
+  B-->>U: composition
+  U->>B: map it to FHIR
+  B->>O: POST /$tofhir (canonical composition)
+  O-->>B: FHIR Bundle
+  B-->>U: Bundle
+  U->>B: store the Bundle
+  Note over B: removes the IPS profile, adds the Patient id<br/>and the composition uid
+  B->>H: POST /fhir/Bundle
+  H-->>B: 201, Bundle id
+  B-->>U: Bundle id
+```
+
+- The composition is saved from step 3 on. If the mapping fails after that, only the FHIR summary is missing.
+- The backend removes the IPS profile because the interceptor would otherwise turn the Bundle into a second composition.
+
+## 3. Compositions are queried
+
+The demo EHR queries the first EHRbase directly. It doesn't use Unio, so it never shows data from EHRbase 2.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Browser
+  participant B as nictiz-ui backend
+  participant H as HAPI
+  participant E as EHRbase
+
+  U->>B: open the patient
+  B->>H: GET /fhir/Patient/{id}
+  H-->>B: name, birth date, BSN
+  B-->>U: patient header
+  par which EHR?
+    U->>B: GET /api/patients/{id}/ehr
+    B->>E: GET /ehr?subject_id={id}&subject_namespace=fhir
+    E-->>B: EHR id
+    B-->>U: EHR id
+  and which templates?
+    U->>B: GET /api/templates
+    B->>E: GET /definition/template/adl1.4
+    E-->>B: templates
+    B-->>U: templates
+  and which FHIR Bundles?
+    U->>B: GET /api/patients/{id}/bundles
+    B->>H: GET /fhir/Bundle?identifier={id}
+    H-->>B: Bundles
+    B-->>U: Bundles
+  end
+  U->>B: GET /api/ehr/{ehrId}/compositions
+  B->>E: POST /query/aql (compositions of this EHR)
+  E-->>B: uid, name, start time, template
+  B-->>U: list, grouped by template
+  alt open a composition
+    U->>B: GET composition
+    B->>E: GET /ehr/{ehrId}/composition/{uid} (FLAT)
+    E-->>B: composition
+    B-->>U: filled form
+  else open its FHIR summary
+    U->>B: GET Bundle
+    B->>H: GET /fhir/Bundle/{id}
+    H-->>B: Bundle
+    B-->>U: patient summary
+  end
+```

@@ -621,7 +621,7 @@ TOKEN=$(curl -sX POST https://$D/auth/realms/freshehr/protocol/openid-connect/to
 ```bash
 kubectl get pods -n health-stack        # Running: postgres, ehrbase, openfhir, hades, hapi ×2, keycloak, oauth2-proxy
 kubectl get certificate -n health-stack # READY=True once Let's Encrypt has issued
-kubectl get ingress -n health-stack     # SEVEN: health-stack, -ehrbase, -openfhir, -terminology, -auth, -unio, -idem
+kubectl get ingress -n health-stack     # EIGHT: health-stack, -ehrbase, -openfhir, -terminology, -auth, -unio, -idem, -landing
 ```
 
 **Public endpoints** — every route below is served through the ingress over HTTPS.
@@ -671,7 +671,7 @@ curl -sS -o /dev/null -w 'terminology no-auth %{http_code} (expect 302)\n' https
 >
 > Because `auth-url` is an **Ingress-level** annotation (not per-path), routes with
 > different auth requirements need different Ingress objects. The chart renders five,
-> and two more for federation:
+> two more for federation and one for the front page:
 >
 > | Ingress | Path | Backend | Edge auth |
 > |---|---|---|---|
@@ -682,6 +682,7 @@ curl -sS -o /dev/null -w 'terminology no-auth %{http_code} (expect 302)\n' https
 > | `health-stack-auth` | `/auth`, `/oauth2` | Keycloak / oauth2-proxy | public |
 > | `health-stack-unio` | `/unio/v1`, `/unio/ui`, `/unio/admin` | Unio | ❌ (native validation) + rewrite |
 > | `health-stack-idem` | `/idem/ui`, `/idem/admin` | IDEM Admin | ❌ (native validation) + rewrite |
+> | `health-stack-landing` | `/` only | the front page | public |
 >
 > **Why HAPI needs edge auth at all:** it doesn't authenticate on its own.
 > An unauthenticated `/fhir` accepts `POST`/`PUT`/`DELETE` on every resource type, and

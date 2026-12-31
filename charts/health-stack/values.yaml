@@ -548,6 +548,13 @@ postgres:
   storage: 5Gi
   resources: {}
 
+# ── Front page at / ──────────────────────────────────────────────────────────
+# What each part of the stack does, with links to them. It shows Unio, Idem and the second
+# EHRbase, so only turn it on together with those and idem.console. Uses idem.httpsImage.
+landing:
+  enabled: false
+  resources: {}
+
 # Common pod scheduling knobs applied to every workload (override per-service
 # via that service's own block if needed later).
 nodeSelector: {}
