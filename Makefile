@@ -22,8 +22,8 @@ IMAGE_TAG ?= latest
 PROFILE ?=
 # FEDERATION=1 adds Unio (federation gateway + console), Idem (PIX manager) and
 # ehrbase2 (a second CDR) to the stack. Pass it to up, wait, template, smoke,
-# verify and versions alike. The Unio and Idem images are private: `docker login
-# ghcr.io` first.
+# verify and versions alike. Unio and Idem each need a licence, in
+# docker/unio/license/ and docker/idem/license/.
 FEDERATION ?=
 # BETTER=1 adds a second community: Better's CDR as the third one, with an Idem of its
 # own. It turns on FEDERATION=1. Pass it to the same targets. It needs a licence in
@@ -76,7 +76,7 @@ certs: $(if $(filter 1,$(FEDERATION)),internal-certs) ## Generate self-signed de
 # leave a running Unio with the wrong trust store. The trust store needs keytool,
 # which the Unio image has.
 INTERNAL_CERTS := $(DOCKER_DIR)/nginx/certs
-UNIO_IMAGE = $(shell sed -n 's/^ *image: *\(ghcr.io\/syntaric\/unio:[^ ]*\).*/\1/p' $(DOCKER_DIR)/docker-compose.yml)
+UNIO_IMAGE = $(shell sed -n 's/^ *image: *\(syntaric\/unio:[^ ]*\).*/\1/p' $(DOCKER_DIR)/docker-compose.yml)
 
 # For patient discovery between the two Idems, which calls idem2 directly: the client
 # certificate of community 1's Idem, and the server certificate of community 2's. Each
@@ -118,14 +118,24 @@ build: ## Build the custom images: hapi (fetches the interceptor JAR) + hades (f
 	$(COMPOSE) build hapi hades
 
 .PHONY: up
-up: env certs $(if $(filter 1,$(BETTER)),better-license) ## Bring up the whole compose stack (8 services; FEDERATION=1 adds Unio, Idem + a second EHRbase, BETTER=1 also Better's CDR and an Idem for it)
+up: env licenses certs ## Bring up the whole compose stack (8 services; FEDERATION=1 adds Unio, Idem + a second EHRbase, BETTER=1 also Better's CDR and an Idem for it)
 	$(COMPOSE) up -d
 
-# Docker would make a directory of a missing file, and Better's error doesn't say so.
-.PHONY: better-license
-better-license:
-	@test -f $(DOCKER_DIR)/better/license/BetterEhrServer.license || { \
-		echo "ERROR: BETTER=1 needs Better's licence at $(DOCKER_DIR)/better/license/BetterEhrServer.license"; exit 1; }
+# The licences that the services of this stack don't start without. Checked here because
+# Docker would make a directory of a missing file, and the errors don't say so.
+LICENSES := openfhir/license/openfhir-license.json \
+	$(if $(filter 1,$(FEDERATION)),unio/license/license.jwt idem/license/license.jwt) \
+	$(if $(filter 1,$(BETTER)),better/license/BetterEhrServer.license)
+
+.PHONY: licenses
+licenses:
+	@missing=0; \
+	for f in $(LICENSES); do \
+		test -f "$(DOCKER_DIR)/$$f" || { echo "ERROR: missing licence $(DOCKER_DIR)/$$f"; missing=1; }; \
+	done; \
+	[ "$$missing" = 0 ] || { echo "README.md says where to get each of them."; exit 1; }
+	@# Idem doesn't run as root, and it gets the directory, so it has to be able to read both.
+	$(if $(filter 1,$(FEDERATION)),@chmod a+rX $(DOCKER_DIR)/idem/license $(DOCKER_DIR)/idem/license/license.jwt)
 
 .PHONY: down
 down: ## Stop the compose stack (keeps volumes)

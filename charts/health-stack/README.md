@@ -154,7 +154,7 @@ Clients, roles and scopes are described in the [repo README](../../README.md#aut
 | `storage.className` | `""` | storage class of all volumes |
 | `postgres.storage` / `hades.storage` | `5Gi` (Hetzner: `20Gi` / `10Gi`) | volume sizes |
 | `images.hapi` / `.ipsMappings` / `.hades` | pinned | the team images; `ipsMappings` is the EPS mapping set |
-| `imagePullSecrets` | `[]` (Hetzner: `ghcr-pull`) | for every pod; needed for Unio and Idem |
+| `imagePullSecrets` | `[]` | for every pod; only needed if you take the images from a private registry |
 | `hapi.replicas` / `hapi.resources` | `1` / `{}` (Hetzner: `2`) | HAPI sizing |
 | `hades.env.JAVA_OPTS` | `-Xmx1g` (Hetzner: `-Xmx2g`) | heap; use 2 GB with SNOMED CT |
 | `unio.enabled`, `idem.enabled`, `ehrbase2.enabled` | `false` (Hetzner: `true`) | [federation](#federation) |
@@ -185,12 +185,12 @@ What Unio, Idem and the second EHRbase do is described in the [repo README](../.
   `org-b` and `org-c`. The Job `hapi-tenants` makes them after every install and upgrade. It waits up to
   10 minutes for HAPI, and Helm waits for the Job; if that fails, `kubectl logs -n health-stack job/hapi-tenants` says why. Applications next to the stack need
   the tenant in their FHIR address. freshehr-nictiz-ui has a list for that, `organisations` (version 1.1.0 or later).
-- The images of Unio and Idem are private. Create a pull secret from a GitHub token (classic) with the `read:packages`
-  scope, and name it in `imagePullSecrets`. It replaces a pull secret of the service account on every pod.
+- Unio and Idem each need [a licence](../../README.md#federation), and both Idems use the same one. Create the two Secrets
+  **before** you turn them on, or their pods don't start. The key must be `license.jwt`.
 
   ```bash
-  kubectl create secret docker-registry ghcr-pull -n health-stack \
-    --docker-server=ghcr.io --docker-username=<github user> --docker-password=<token>
+  kubectl create secret generic unio-license -n health-stack --from-file=license.jwt=docker/unio/license/license.jwt
+  kubectl create secret generic idem-license -n health-stack --from-file=license.jwt=docker/idem/license/license.jwt
   ```
 
 - Unio only calls Idem over https. An nginx container in Idem's pod provides that, with a certificate from cert-manager that

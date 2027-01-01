@@ -1,0 +1,6 @@
+Put the licence of Idem in this folder, named:
+
+    license.jwt
+
+Only `FEDERATION=1` needs it. Write to info@syntaric.com to get one. It is for Idem only: Unio has its own.
+With `BETTER=1` both Idems use it. Git ignores it (*.jwt in .gitignore): never commit it.

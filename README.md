@@ -153,11 +153,12 @@ It also splits HAPI into **organisations**. Each has its own patients and its ow
 They are HAPI tenants, which saves running a HAPI for each. An address without one, such as `/fhir/Patient`, answers 400.
 Every token gets into all three: tenants keep the data apart, not the callers.
 
-The images of Unio and Idem are private. Log in with a GitHub token that has the `read:packages` scope, and pass
-`FEDERATION=1` to every command:
+Unio and Idem each need a **licence** of their own, and don't start without it. Write to info@syntaric.com to get them. Save
+them under these names, and pass `FEDERATION=1` to every command:
 
 ```bash
-docker login ghcr.io
+cp <your Unio licence> docker/unio/license/license.jwt   # ignored by git
+cp <your Idem licence> docker/idem/license/license.jwt   # ignored by git
 make build && make up FEDERATION=1 && WAIT_TIMEOUT=420 make wait FEDERATION=1
 make template FEDERATION=1 && make bootstrap
 make unio-registry            # tells Unio about the CDRs and Idem
@@ -195,6 +196,8 @@ curl -k -X POST https://localhost/unio/v1/query/aql \
 EHR it creates to Idem, together with the patient's BSN, name, birth date and gender. Idem links the two by the BSN, and
 Unio asks it for the EHRs that go with a BSN.
 
+- Unio and Idem stop when their licence expires. Both consoles show the date, and warn from 30 days before it. To renew one,
+  replace the file; no restart is needed.
 - While Idem is down, HAPI can't create patients or store openEHR data (it answers 500 and leaves nothing behind), and Unio
   answers 424.
 - Unio remembers a lookup for a minute, so a corrected BSN takes that long to have effect.

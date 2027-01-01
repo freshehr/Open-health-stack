@@ -79,8 +79,8 @@ row oauth2-proxy  "oauth2-proxy/oauth2-proxy"    "quay.io/oauth2-proxy/oauth2-pr
 # default vs chart images.hades) — the tags must agree like any shared pin.
 row hades         "freshehr/hades"               "ghcr.io/freshehr/hades"
 # These two only run with FEDERATION=1, so RUNNING is usually empty.
-row unio          "syntaric/unio"                "ghcr.io/syntaric/unio"
-row idem          "syntaric/idem"                "ghcr.io/syntaric/idem"
+row unio          "syntaric/unio"                "syntaric/unio"
+row idem          "syntaric/idem"                "syntaric/idem"
 # Makes HAPI's tenants, with FEDERATION=1.
 row curl          "curlimages/curl"              "curlimages/curl"
 # These two only run with BETTER=1.

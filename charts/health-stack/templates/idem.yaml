@@ -3,8 +3,8 @@
 Idem: the PIX manager that knows which EHR a patient has in each CDR of its community.
 `idem` is the one of community 1: HAPI reports to it and Unio looks patients up in it.
 With better.enabled there is a second community, whose only CDR is Better's, with `idem2`.
-The image is private, so imagePullSecrets must be set. Needs Keycloak: every caller needs
-a token.
+Both use the same licence, which is created by hand (see the chart README). Needs Keycloak:
+every caller needs a token.
 
 HAPI calls :8080, Unio and the other Idem :8443, all inside the cluster. Only IDEM Admin
 has an Ingress (idem.console.enabled, see ingress.yaml); /fhir deliberately has none.
@@ -216,6 +216,11 @@ spec:
             - name: certs
               mountPath: /certs
               readOnly: true
+            # Without subPath: Idem reads the licence again every day, and a file mounted
+            # with subPath never changes.
+            - name: license
+              mountPath: /app/license
+              readOnly: true
           # The first start of a new version can migrate the database, and Idem answers
           # nothing until that is done. A start that is stopped halfway begins again.
           startupProbe:
@@ -266,6 +271,9 @@ spec:
         - name: certs
           secret:
             secretName: {{ $idem.certs }}
+        - name: license
+          secret:
+            secretName: {{ $.Values.secretNames.idemLicense }}
         - name: tls
           secret:
             secretName: {{ $name }}-tls

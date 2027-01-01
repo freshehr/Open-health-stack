@@ -108,12 +108,8 @@ postgres:
 # on: see "Turning it on in a running cluster" in the chart README. While Idem is down, HAPI
 # can't create patients or store openEHR data.
 #
-# Pull secret for the private images of Unio and Idem. Create it by hand. It goes on
-# every pod, and replaces any pull secret of the service account: if the team images
-# are private too, its token must be able to read them.
-imagePullSecrets:
-  - name: ghcr-pull
-
+# Needs the Secrets unio-license and idem-license BEFORE they are turned on: see
+# "Federation" in the chart README.
 idem:
   enabled: true
   # IDEM Admin at /idem/ui/. FOR DEMOS WITH FICTIONAL PATIENTS: it is on the internet,
