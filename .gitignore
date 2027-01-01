@@ -18,6 +18,9 @@ secrets.yml
 docker/openfhir/license/*.json
 openfhir-license.json
 
+# ── Unio and Idem licences (never commit) ───────────────────────────────
+*.jwt
+
 # ── Better CDR licence (vendor-provided, never commit) ──────────────────
 *.license
 

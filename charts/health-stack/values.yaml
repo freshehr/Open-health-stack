@@ -110,7 +110,8 @@ images:
     repository: ghcr.io/freshehr/hades
     tag: "0.5.1"
     pullPolicy: IfNotPresent
-# Needed for the private Unio and Idem images, e.g. [{ name: ghcr-pull }].
+# For every pod, e.g. [{ name: my-pull-secret }]. The default images need none, except
+# Better's, which has its own (better.imagePullSecret).
 imagePullSecrets: []
 
 # ── Secrets ──────────────────────────────────────────────────────────────────
@@ -205,6 +206,10 @@ secretNames:
   oauth2Proxy: oauth2-proxy-secret
   unio: unio-secret
   idem: idem-secret
+  # The licences of Unio and Idem, one for each product. Created by hand, whatever
+  # secrets.create says: see "Federation" in the chart README.
+  unioLicense: unio-license
+  idemLicense: idem-license
   better: better-secret
   betterLicense: better-license
 
@@ -338,14 +343,15 @@ better:
       limits: { memory: 1536Mi }
 
 # ── Unio (openEHR federation gateway + console) ──────────────────────────────
-# The image is private: set imagePullSecrets when enabling this. Needs idem.enabled.
+# Needs idem.enabled, and the Secret unio-license BEFORE it is turned on: Unio doesn't
+# start without a licence, and stops when it expires.
 unio:
   enabled: false
   replicas: 1
   image:
-    repository: ghcr.io/syntaric/unio
+    repository: syntaric/unio
     # Must match the compose tag (docker/docker-compose.yml).
-    tag: 1.8.0
+    tag: 1.9.0
     pullPolicy: IfNotPresent
   resources: {}
   readiness:
@@ -439,9 +445,10 @@ unio:
 
 # ── Idem (PIX manager: which EHR a patient has in each CDR) ──────────────────
 # HAPI reports to it and Unio looks patients up in it. With better.enabled there are two,
-# with the same settings: Better's CDR is a community of its own. The image is private: set
-# imagePullSecrets. Needs cert-manager in the cluster, for its https port.
-# While enabled, HAPI can't create patients or store openEHR data when Idem is down.
+# with the same settings: Better's CDR is a community of its own. Needs the Secret idem-license
+# BEFORE it is turned on (one for both), and cert-manager in the cluster, for its https port.
+# While enabled, HAPI can't create patients or store openEHR data when Idem is down. Idem
+# stops when its licence expires.
 idem:
   enabled: false
   replicas: 1
@@ -450,9 +457,9 @@ idem:
     # every patient record, so keep it off where that is not wanted.
     enabled: false
   image:
-    repository: ghcr.io/syntaric/idem
+    repository: syntaric/idem
     # Must match the compose tag (docker/docker-compose.yml).
-    tag: 1.2.0
+    tag: 1.3.0
     pullPolicy: IfNotPresent
   # The container that provides the https port.
   httpsImage:

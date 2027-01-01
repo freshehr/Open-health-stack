@@ -2,6 +2,12 @@
   health-stack {{ .Chart.AppVersion }} installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
 
   openFHIR      : in-cluster engine (requires the '{{ .Values.secretNames.openfhirLicense }}' Secret)
+{{- if .Values.idem.enabled }}
+  Idem          : requires the '{{ .Values.secretNames.idemLicense }}' Secret
+{{- end }}
+{{- if .Values.unio.enabled }}
+  Unio          : requires the '{{ .Values.secretNames.unioLicense }}' Secret
+{{- end }}
   Ingress host  : {{ .Values.ingress.host }}{{ if .Values.ingress.tls.enabled }} (TLS via {{ .Values.ingress.tls.clusterIssuer }}){{ else }} (plain HTTP){{ end }}
   Storage class : {{ if .Values.storage.className }}{{ .Values.storage.className }}{{ else }}<cluster default>{{ end }}
 

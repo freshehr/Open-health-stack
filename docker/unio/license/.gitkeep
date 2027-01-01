@@ -1,0 +1,6 @@
+Put the licence of Unio in this folder, named:
+
+    license.jwt
+
+Only `FEDERATION=1` needs it. Write to info@syntaric.com to get one. It is for Unio only: Idem has its own.
+Git ignores it (*.jwt in .gitignore): never commit it.

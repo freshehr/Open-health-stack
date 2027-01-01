@@ -37,7 +37,7 @@ Routing, authentication and the Ingress objects are described in the
 
 ## Deploying
 
-You need `terraform`, `kubectl`, `helm`, `jq`, a Hetzner Cloud project, a domain, and the licences and registry logins of
+You need `terraform`, `kubectl`, `helm`, `jq`, a Hetzner Cloud project, a domain, and the licences and the registry login of
 step 3. Terraform fetches the kubeconfig over SSH, with the key of `ssh_public_key_path` (`~/.ssh/id_ed25519.pub` by
 default). It must be loaded in your ssh-agent: `ssh-add ~/.ssh/id_ed25519`.
 
@@ -88,9 +88,11 @@ Terraform generates all other credentials.
 kubectl create namespace health-stack
 kubectl create secret generic openfhir-license -n health-stack \
   --from-file=openfhir-license.json=../../../docker/openfhir/license/openfhir-license.json
-# Unio and Idem: a GitHub token (classic) with the read:packages scope
-kubectl create secret docker-registry ghcr-pull -n health-stack \
-  --docker-server=ghcr.io --docker-username=<github user> --docker-password=<token>
+# Unio, and both Idems
+kubectl create secret generic unio-license -n health-stack \
+  --from-file=license.jwt=../../../docker/unio/license/license.jwt
+kubectl create secret generic idem-license -n health-stack \
+  --from-file=license.jwt=../../../docker/idem/license/license.jwt
 # Better's CDR
 kubectl create secret generic better-license -n health-stack \
   --from-file=BetterEhrServer.license=../../../docker/better/license/BetterEhrServer.license
@@ -98,8 +100,7 @@ kubectl create secret docker-registry better-pull -n health-stack \
   --docker-server=hub.better.care --docker-username=<user> --docker-password=<password>
 ```
 
-Without a licence for Better, set `better.enabled: false` in `values-hetzner.yaml`. Otherwise its pod never starts and the
-next step fails after 15 minutes.
+The [repo README](../README.md) says where to get the licences. If you have none for Better, set `better.enabled: false` in `values-hetzner.yaml`.
 
 ### 4. Install the add-ons and the chart
 

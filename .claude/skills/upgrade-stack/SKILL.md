@@ -11,7 +11,8 @@ every constraint in it has already broken this stack once.
 ## 1. Preflight
 
 - `git status` clean in BOTH repos (this one and `../freshehr-nictiz-ui`).
-- Gitignored prerequisite present: `docker/openfhir/license/openfhir-license.json`.
+- Gitignored prerequisites present: `docker/openfhir/license/openfhir-license.json`, for federation
+  also `docker/unio/license/license.jwt` and `docker/idem/license/license.jwt`, not expired.
 
 ## 2. Record "before"
 
@@ -29,8 +30,8 @@ Run `make versions` and save the table — it is the "before" half of the report
 | oauth2-proxy | https://github.com/oauth2-proxy/oauth2-proxy/releases |
 | openFHIR | `https://hub.docker.com/v2/repositories/openfhir/openfhir-enterprise/tags/?page_size=25` — enterprise ONLY; if the vendor publishes only `latest`, pin by digest and note it |
 | hades | https://github.com/wardle/hades/releases (or `https://api.github.com/repos/wardle/hades/releases/latest`) |
-| Unio | `gh api /orgs/syntaric/packages/container/unio/versions` (private; needs `read:packages`) |
-| Idem | `gh api /orgs/syntaric/packages/container/idem/versions` (private; needs `read:packages`) |
+| Unio | `https://hub.docker.com/v2/repositories/syntaric/unio/tags/?page_size=25` (1.9.0 and later) |
+| Idem | `https://hub.docker.com/v2/repositories/syntaric/idem/tags/?page_size=25` (1.3.0 and later) |
 | nginx | newest stable `-alpine` line (https://nginx.org/en/download.html) |
 
 ## 4. Changelog checklist (per component, before touching any pin)
@@ -123,10 +124,10 @@ db is lost and must be re-imported** with `make hades-snomed SNOMED_ZIP=...`.)
 mappers — `make destroy` and redo step 6.
 
 If `ehrbase`, `postgres`, `keycloak`, `nginx`, HAPI, `curl`, `unio` or `idem` was bumped, repeat steps 6-7
-with federation (needs `docker login ghcr.io`): `FEDERATION=1` on `up`, `wait`,
+with federation (needs both licences of step 1): `FEDERATION=1` on `up`, `wait`,
 `template`, `verify` and `versions`, and `make unio-registry` before `make verify`.
 If one of Better's two images or `postgres` was bumped, do the same with `BETTER=1` instead, on
-`unio-registry` too (needs the licence and `docker login hub.better.care`).
+`unio-registry` too (also needs Better's licence and `docker login hub.better.care`).
 
 ## 8. UI gate
 
@@ -195,6 +196,26 @@ make destroy && make build && make up
    terraform -chdir=terraform/envs/hetzner apply
    kubectl get pods -n health-stack -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[*].image
    ```
+
+   **Coming from a chart older than 0.10.0, with Unio or Idem?** Their images come from Docker Hub now, and
+   need a licence instead of the pull secret `ghcr-pull`.
+
+   *Before applying*, create the Secrets `unio-license` and `idem-license` (chart README, "Federation").
+   Without them those pods never start, HAPI can't create patients, and the apply fails after 15 minutes.
+   Idem is upgraded too, so do step 3 as well.
+
+   *While applying*, every pod that has `ghcr-pull` in its definition restarts, Postgres included. The stack is
+   down for a few minutes.
+
+   *After applying*, look for `is licensed to` in the logs:
+
+   ```bash
+   for d in unio idem idem2; do kubectl logs -n health-stack deploy/$d -c ${d%2} | grep 'is licensed to'; done   # idem2 only with Better
+   ```
+
+   Once everything works, delete the Secret `ghcr-pull` and revoke its GitHub token, if nothing else uses them.
+   Until then you can go back: GHCR still has the older versions, and the older chart needs that Secret. For
+   Idem, restore the backup of step 3 as well.
 
    **Coming from a chart older than 0.9.0, with Idem?** Two things changed. HAPI has a tenant
    per organisation, and Better's CDR is a community of its own, with `idem2`. Until the steps

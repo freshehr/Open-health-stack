@@ -1,7 +1,7 @@
 {{- if .Values.unio.enabled }}
 {{- /*
 unio: openEHR federation gateway (/v1) and its operator console (/ui, /admin), published
-under /unio. The image is private, so imagePullSecrets must be set. Needs Keycloak: the console's
+under /unio. The licence is created by hand (see the chart README). Needs Keycloak: the console's
 operators live in the unio-operators realm (see keycloak.yaml), and Unio serves
 /admin without any authentication when it has no operator issuer.
 */ -}}
@@ -62,6 +62,11 @@ spec:
             - name: trust
               mountPath: /trust
               readOnly: true
+            # Without subPath: Unio reads the licence again every day, and a file mounted
+            # with subPath never changes.
+            - name: license
+              mountPath: /app/license
+              readOnly: true
           readinessProbe:
             httpGet:
               path: {{ .Values.unio.readiness.path }}
@@ -89,6 +94,9 @@ spec:
             secretName: idem-tls
             items:
               - { key: truststore.p12, path: truststore.p12 }
+        - name: license
+          secret:
+            secretName: {{ .Values.secretNames.unioLicense }}
 ---
 apiVersion: v1
 kind: Service
