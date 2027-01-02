@@ -60,7 +60,7 @@ COMPOSE := docker compose -f $(DOCKER_DIR)/docker-compose.yml $(if $(OVERRIDE),-
 
 .PHONY: env
 env: ## Create docker/.env from .env.example if missing
-	@test -f $(DOCKER_DIR)/.env || (cp .env.example $(DOCKER_DIR)/.env && echo "Created $(DOCKER_DIR)/.env — edit it before `make up`.")
+	@test -f $(DOCKER_DIR)/.env || (cp .env.example $(DOCKER_DIR)/.env && echo "Created $(DOCKER_DIR)/.env — edit it before 'make up'.")
 
 .PHONY: certs
 certs: $(if $(filter 1,$(FEDERATION)),internal-certs) ## Generate self-signed dev TLS certs for the compose nginx
